@@ -49,10 +49,10 @@ let dailyHistory = null;
  *   在线主机按首次确认的无线、有线 MAC 分别计数，未确认或冲突的记录用灰色表示；
  *   分别用固定色 HOST_ACCESS_WIFI_COLOR / HOST_ACCESS_WIRED_COLOR；
  *   没有无线信息的历史天（旧数据）仍整柱单色，按日期取 DAY_COLORS 中的彩色（30 天循环一次）；
- *   柱状图分段的主机固定色与「流量分布」表整行底色一一对应：按主机 IP 从小到大（静态租约按租约顺序）
- *   依次取 HOST_COLORS 的 60 种颜色（同一主机永远同色、60 色循环，未在主机表显示的 MAC / 历史残留排在其后），
+ *   柱状图分段的主机固定色与「流量分布」表整行底色一一对应：颜色只由 MAC 地址本身决定（macColor 哈希），
+ *   同一 MAC 永远同色、60 色循环，不论流量多少、IP、静态租约顺序、主机增减或页面排序如何变化；
  *   协议分段色与「应用层协议」表行序号一一对应，保证信息汇总页与后面三张表颜色对应；
- *   「流量分布」「IPv6」两张表整行底色按主机固定色（静态租约按租约顺序、其余按 IP 从小到大，同主机同色），
+ *   「流量分布」「IPv6」两张表整行底色按纯 MAC 固定色（同 MAC 同色），
  *   「应用层协议」表每行颜色与「流量分布」表逐行一致；
  *   旧历史没有分主机明细（或连接明细/协议流量明细）时退化为按主 Host 整柱单色或显示 '-'；柱顶为圆角（半径 6px）。
  * - 柱顶上方单行标注（流量图 / 协议图只显示日流量，连接图只显示日连接数、
@@ -65,10 +65,10 @@ const DAILY_DEFAULT_DAYS = 30;
 const DAILY_MIN_SLOT = 18; /* 极窄窗口保留可读间距，允许横向滚动 */
 const DAILY_MIN_CELL_H = 44; /* 每格至少 44px */
 /* 固定配色板（60 色循环）：按黄金角 137.508° 分布（起始色相 12°、饱和度 0.64、亮度 0.5），相邻色差明显。
- * - 「流量分布」「IPv6」表整行底色：按主机固定色（buildHostColorMap），
- *   静态租约按租约配置顺序、其余按 IP 地址从小到大依次取色，60 色循环，同一主机永远同色；
+ * - 「流量分布」「IPv6」表整行底色与每日柱状图主机分段：纯 MAC 固定色（macColor），
+ *   颜色只由 MAC 地址哈希决定，60 色循环，同一 MAC 永远同色，不论流量多少 / IP / 租约 / 排序如何变化；
  * - 「应用层协议」表整行底色：第 i 行与「流量分布」表第 i 行同色；
- * - 每日柱状图分段：主机分段与「流量分布」同主机同色，协议分段与「应用层协议」表同协议行同色。 */
+ * - 每日柱状图协议分段与「应用层协议」表同协议行同色。 */
 const HOST_COLORS = [
 	'#d14f2e', '#2ed17e', '#ae2ed1', '#c5d12e', '#2e95d1', '#d12e66',
 	'#36d12e', '#552ed1', '#d1852e', '#2ed1b5', '#d12ebe', '#8ed12e',
@@ -92,10 +92,33 @@ function withRowAlpha(color) {
 		: color;
 }
 
-/* 取某主机的整行底色（IP / 静态租约顺序固定色 + 65% alpha）；无映射返回空串 */
+/* 纯 MAC 固定色：颜色只由 MAC 地址本身决定，与流量多少、IP、静态租约顺序、主机集合、
+ * 页面排序全部无关。对 MAC 的 12 位十六进制串做 FNV-1a 32 位哈希后映射到 60 色循环，
+ * 同一 MAC 无论何时、流量多少都取到同一颜色。无效 / 全零 MAC 返回中性色。 */
+function macColor(mac) {
+	const key = String(mac || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+
+	if (!key || /^0+$/.test(key))
+		return HOST_UNKNOWN_COLOR;
+
+	let h = 2166136261; /* FNV-1a offset basis */
+
+	for (let i = 0; i < key.length; i++) {
+		h ^= key.charCodeAt(i);
+		h = Math.imul(h, 16777619) >>> 0;
+	}
+
+	return HOST_COLORS[h % HOST_COLORS.length];
+}
+
+/* 取某主机的整行底色（纯 MAC 固定色 + 65% alpha）；无效 MAC 返回空串 */
 function hostRowColorOf(hostColors, mac) {
-	const c = hostColors[String(mac || '').toUpperCase()];
-	return c ? (c + HOST_ROW_ALPHA) : '';
+	const key = String(mac || '').toUpperCase();
+
+	if (!key || key === '00:00:00:00:00:00')
+		return '';
+
+	return withRowAlpha(macColor(key));
 }
 
 /* 在线主机柱色：30 色按黄金角分布，相邻日期色差明显，按日期序号模 30 循环一次
@@ -118,68 +141,20 @@ function dayColorOf(date) {
 	return DAY_COLORS[((n % 30) + 30) % 30];
 }
 
-function ipv4Num(ip) {
-	const m = String(ip || '').trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-
-	if (!m)
-		return null;
-
-	let n = 0;
-
-	for (let i = 1; i <= 4; i++) {
-		const v = +m[i];
-
-		if (v > 255)
-			return null;
-
-		n = n * 256 + v;
-	}
-
-	return n;
-}
-
-/* 建立 主机 MAC -> 固定颜色 的映射：按「静态租约按租约顺序，其余按 IP 地址从小到大」排序后
- * 依次取 HOST_COLORS（60 色循环）。同一主机在「流量分布」「IPv6」表和柱状图分段里永远同色，
- * 不随流量排序或页面刷新变化。
- * - 静态租约（staticLeases.order）按 /etc/config/dhcp 里 config host 段的先后顺序排在最前，
- *   同段里可按 IP 关联到多个 MAC，用租约序号作主键；
- * - 非租约主机（无静态租约时即全部主机）按 IPv4 数值从小到大排序，无 IPv4 按 MAC 字典序排后；
- * - 汇总口径与 renderHostData/query 完全一致（静态租约白名单 + 有流量 + MAC 非全零），
- *   再补进历史明细里当前周期无流量的白名单主机，保证历史分段也有稳定颜色。 */
+/* 建立 主机 MAC -> 固定颜色 的映射：颜色直接由 macColor(mac) 哈希决定，完全不依赖流量、
+ * IP、静态租约顺序或主机集合排序。同一 MAC 在「流量分布」「IPv6」表和柱状图分段里永远同色，
+ * 不论流量多少、主机增减、页面排序或刷新如何变化。
+ * 这里收集当前周期与历史明细里出现过的全部 MAC，仅用于确保历史分段也能查到稳定颜色。 */
 function buildHostColorMap() {
-	const all = {};         /* mac -> true */
-	const ipOf = {};        /* mac -> 最小 IPv4 数值 */
-	const leaseIpRank = {}; /* IPv4 数值 -> 静态租约序号（按 config host 顺序） */
-	const leaseMacRank = {};/* mac -> 静态租约序号 */
+	const all = {}; /* mac -> true */
 
-	function note(mac, ip) {
+	function note(mac) {
 		mac = String(mac || '').toUpperCase();
 
 		if (!mac || mac === '00:00:00:00:00:00')
 			return;
 
 		all[mac] = true;
-
-		const n = ipv4Num(ip);
-
-		if (n !== null && (ipOf[mac] === undefined || n < ipOf[mac]))
-			ipOf[mac] = n;
-	}
-
-	/* 静态租约顺序：租约段的 IP / MAC 都映射到同一个序号 */
-	if (staticLeases && Array.isArray(staticLeases.order)) {
-		staticLeases.order.forEach(function(entry, idx) {
-			for (const ip of (entry.ip || [])) {
-				const n = ipv4Num(ip);
-				if (n !== null && leaseIpRank[n] === undefined)
-					leaseIpRank[n] = idx;
-			}
-			for (const mac of (entry.mac || [])) {
-				const m = String(mac).toUpperCase();
-				if (m && m !== '00:00:00:00:00:00' && leaseMacRank[m] === undefined)
-					leaseMacRank[m] = idx;
-			}
-		});
 	}
 
 	if (Array.isArray(trafficData.columns) && Array.isArray(trafficData.data)) {
@@ -197,15 +172,7 @@ function buildHostColorMap() {
 			if (!mac || mac === '00:00:00:00:00:00')
 				continue;
 
-			const bytes = (Number(r[cols.rx_bytes]) || 0) + (Number(r[cols.tx_bytes]) || 0);
-
-			if (bytes <= 0)
-				continue;
-
-			if (!isStaticLeaseRecord(cols, r))
-				continue;
-
-			note(mac, cols.ip !== undefined ? r[cols.ip] : null);
+			note(mac);
 		}
 	}
 
@@ -218,54 +185,15 @@ function buildHostColorMap() {
 				if (!Array.isArray(b) || b.length < 2)
 					continue;
 
-				const bmac = String(b[0] || '').toUpperCase();
-				const bbytes = Math.max(0, Number(b[1]) || 0);
-
-				if (bmac && bmac !== '00:00:00:00:00:00' && bbytes > 0 && leaseScopeAllowsMac(bmac))
-					note(bmac, null);
+				note(b[0]);
 			}
 		}
 	}
 
-	const leaseRank = function(mac) {
-		if (leaseMacRank[mac] !== undefined)
-			return leaseMacRank[mac];
-		/* 租约段里常只有 IP、没有 MAC，通过主机当前 IPv4 反查租约序号 */
-		const n = ipOf[mac];
-		if (n !== undefined && leaseIpRank[n] !== undefined)
-			return leaseIpRank[n];
-		return null;
-	};
-
-	const macs = Object.keys(all);
-
-	macs.sort(function(a, b) {
-		const ra = leaseRank(a), rb = leaseRank(b);
-		const ha = ra !== null, hb = rb !== null;
-
-		if (ha && hb) {
-			if (ra !== rb)
-				return ra - rb;
-		}
-		else if (ha !== hb) {
-			return ha ? -1 : 1;
-		}
-
-		const ia = ipOf[a], ib = ipOf[b];
-		const xa = ia !== undefined, xb = ib !== undefined;
-
-		if (xa && xb && ia !== ib)
-			return ia - ib;
-		if (xa !== xb)
-			return xa ? -1 : 1;
-
-		return a < b ? -1 : (a > b ? 1 : 0);
-	});
-
 	const map = {};
 
-	for (let i = 0; i < macs.length; i++)
-		map[macs[i]] = HOST_COLORS[i % HOST_COLORS.length];
+	for (const mac of Object.keys(all))
+		map[mac] = macColor(mac);
 
 	return map;
 }
@@ -1152,8 +1080,8 @@ return view.extend({
 		/* 按所选范围（30/90/180 天）取数，但一屏始终只显示 30 天，其余横向滚动查看 */
 		const shown = days.slice(-Math.min(dailyRange, days.length));
 
-		/* 主机固定色：与「流量分布」表完全同口径、同排序（按总流量降序），
-		 * 第 i 行 = HOST_COLORS[i]，柱状图分段与对应主机行同色。 */
+		/* 主机固定色：与「流量分布」表完全同口径，每个 MAC 的颜色由 macColor(mac) 决定，
+		 * 不随流量排序或主机增减变化，柱状图分段与对应主机行同色。 */
 		const hostRows = this.query(
 			function(c, r) {
 				return ((r[c.rx_bytes] > 0 || r[c.tx_bytes] > 0) &&
@@ -1167,7 +1095,7 @@ return view.extend({
 		const hostColors = buildHostColorMap();
 
 		/* 协议固定色：与「应用层协议」表行色一一对应，而该表第 i 行又与「流量分布」表第 i 行同色，
-		 * 即 HOST_COLORS 中按主机 IP / 静态租约顺序分配的颜色。
+		 * 即该行主机的纯 MAC 固定色。
 		 * 历史里出现但当前周期表内没有的协议排在表内协议之后按 60 色循环兜底。 */
 		const layer7Rows = this.query(
 			null, ['layer7'],
@@ -1649,7 +1577,8 @@ return view.extend({
 					const hasSegs = !!(segs && segs.length && val > 0);
 
 					/* 有分段时不画灰底，避免从半透明分段下透出混色；
-					 * 分段颜色直接取 HOST_COLORS[i] + 65% alpha（与三张表整行底色完全一致）。 */
+					 * 主机分段颜色直接取 macColor(mac) + 65% alpha（与三张表整行底色完全一致），
+					 * 协议分段取协议表对应行色；同一 MAC 不论流量多少永远同色。 */
 					g.appendChild(svgNode('path', {
 						'd': barD,
 						'fill': hasSegs ? 'none' : ((cfg.barColorOf ? cfg.barColorOf(dd) : cfg.barColor) || HOST_UNKNOWN_COLOR),
@@ -1681,7 +1610,7 @@ return view.extend({
 							if (segH <= 0)
 								continue;
 
-							const segColor = cfg.colorOf ? cfg.colorOf(seg[0]) : (hostColors[seg[0]] || HOST_UNKNOWN_COLOR);
+							const segColor = cfg.colorOf ? cfg.colorOf(seg[0]) : macColor(seg[0]);
 
 							segG.appendChild(svgNode('rect', {
 								'x': bx, 'y': yTop, 'width': BAR_W, 'height': segH,
@@ -2019,8 +1948,8 @@ return view.extend({
 
 			const cell = E('div', this.formatHostname(dns));
 
-			/* 按主机固定色（静态租约按租约顺序、其余按 IP 从小到大），60 色循环 */
-			rowColors.push(hostRowColorOf(hostColors, mac) || (HOST_COLORS[rowColors.length % HOST_COLORS.length] + HOST_ROW_ALPHA));
+			/* 纯 MAC 固定色：同一 MAC 不论流量多少永远同色，60 色循环；无 MAC 用中性色 */
+			rowColors.push(hostRowColorOf(hostColors, mac) || (HOST_UNKNOWN_COLOR + HOST_ROW_ALPHA));
 
 			rows.push([
 				cell,
@@ -2048,8 +1977,7 @@ return view.extend({
 		cbi_update_table('#host-data', rows, E('em', _('No data recorded yet.')));
 		hostTableRowColors = rowColors;
 
-		/* 整行底色：按主机固定色（静态租约按租约顺序、其余按 IP 从小到大），
-		 * 与「IPv6」表、柱状图分段同主机同色；行内文字统一黑色。 */
+		/* 整行底色：纯 MAC 固定色，与「IPv6」表、柱状图分段同 MAC 同色；行内文字统一黑色。 */
 		const hostTable = document.getElementById('host-data');
 
 		if (hostTable) {
@@ -2232,8 +2160,8 @@ return view.extend({
 			const rec4 = records[mac][4];
 			const rec6 = records[mac][6];
 
-			/* 按主机固定色（静态租约按租约顺序、其余按 IP 从小到大），与「流量分布」表同主机同色 */
-			rowColors.push(hostRowColorOf(hostColors, mac) || (HOST_COLORS[rowColors.length % HOST_COLORS.length] + HOST_ROW_ALPHA));
+			/* 纯 MAC 固定色，与「流量分布」表同 MAC 同色；无 MAC 用中性色 */
+			rowColors.push(hostRowColorOf(hostColors, mac) || (HOST_UNKNOWN_COLOR + HOST_ROW_ALPHA));
 
 			rows.push([
 				this.formatHostname(dns),
@@ -2292,8 +2220,7 @@ return view.extend({
 
 		cbi_update_table('#ipv6-data', rows, E('em', _('No data recorded yet.')));
 
-		/* 整行底色：按主机固定色（静态租约按租约顺序、其余按 IP 从小到大），
-		 * 与「流量分布」表同主机同色 + 65% 不透明度 HOST_ROW_ALPHA，行内文字统一黑色。 */
+		/* 整行底色：纯 MAC 固定色，与「流量分布」表同 MAC 同色 + 65% 不透明度 HOST_ROW_ALPHA，行内文字统一黑色。 */
 		const ipv6Table = document.getElementById('ipv6-data');
 
 		if (ipv6Table) {
