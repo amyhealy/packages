@@ -17,7 +17,6 @@
 | `luci-app-vnstat2/` | [immortalwrt/luci](https://github.com/immortalwrt/luci) `applications/luci-app-vnstat2`（`d350e7c` 基线） | 菜单从 `admin/status/vnstat2` 迁到 `admin/services/vnstat2`（`order=12`，与侧边栏顺序一致）；仅修正独立包目录的 `luci.mk` include 路径 |
 | `ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（ddns-go 6.17.8） | 原样保留（DDNS-GO 后端、`/etc/init.d/ddns-go` 与默认配置） |
 | `luci-app-ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（luci-app-ddns-go 1.6.8） | 同步 `OpenWRT-CI-IPQ60XX/patches/ddns-go/luci-app-ddns-go.json` 的菜单定制：去掉「DDNS-GO Control panel」标签页，`Base Setting` 改名「基础设置」，`admin/services/ddns-go` 设为 `order=70` |
-| `config/` | 复制自 `OpenWrt-CI-R7800-Acrh17/Config` | 构建配置参考文件（`GENERAL.txt`、`IPQ806X-R7800.txt`、`IPQ40XX-ACRH17.txt`），不参与包编译 |
 
 ## 使用方式
 
