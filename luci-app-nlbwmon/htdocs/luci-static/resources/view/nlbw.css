@@ -196,6 +196,22 @@
 	font-weight: 600;
 }
 
+.daily-toolbar .daily-range-btn.daily-reset-btn {
+	margin-left: 6px;
+	opacity: 1;
+	color: #d9534f;
+	border-color: #d9534f;
+}
+
+.daily-toolbar .daily-range-btn.daily-reset-btn:hover {
+	opacity: .85;
+}
+
+.daily-toolbar .daily-range-btn.daily-reset-btn:disabled {
+	opacity: .45;
+	cursor: wait;
+}
+
 .daily-chart-wrap {
 	display: flex;
 	align-items: stretch;

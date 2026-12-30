@@ -122,8 +122,42 @@ case "$1" in
 		exec /usr/libexec/nlbwmon-today history
 	;;
 
+	reset-all)
+		dbdir=$(uci -q get nlbwmon.@nlbwmon[0].database_directory)
+		[ -n "$dbdir" ] || dbdir="/var/lib/nlbwmon"
+		statedir="/etc/nlbwmon"
+
+		/etc/init.d/nlbwmon-lastseen stop 2>/dev/null
+		/etc/init.d/nlbwmon-today stop 2>/dev/null
+		/etc/init.d/nlbwmon stop 2>/dev/null
+		sleep 1
+
+		# 清除 nlbwmon 周期数据库与备份、/etc/nlbwmon 下的自定义状态和临时文件
+		rm -f "$dbdir"/*.db "$dbdir"/*.db.gz 2>/dev/null
+		rm -rf "$dbdir"/back/* 2>/dev/null
+		rm -f "$statedir"/today-baseline.json "$statedir"/daily-history.tsv \
+			"$statedir"/access-*.macs "$statedir"/before-reset-*.json \
+			"$statedir"/last-seen.dat 2>/dev/null
+		rm -rf /tmp/nlbwmon-lastseen 2>/dev/null
+		rm -f /tmp/nlbw-access.* /tmp/nlbwmon-base.* /tmp/nlbwmon-cbase.* \
+			/tmp/nlbwmon-base4.* /tmp/nlbwmon-base6.* /tmp/nlbwmon-allow.* 2>/dev/null
+
+		mkdir -p "$dbdir" "$statedir" /tmp/nlbwmon-lastseen 2>/dev/null
+
+		/etc/init.d/nlbwmon start 2>/dev/null
+		# 以 0 为起点建立当天基线：新库从零开始累计，今天流量从现在重新计数
+		printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{}}\n' "$(date +%Y-%m-%d)" > "$statedir/today-baseline.json"
+		/etc/init.d/nlbwmon-today start 2>/dev/null
+		/etc/init.d/nlbwmon-lastseen start 2>/dev/null
+		sleep 2
+		/usr/libexec/nlbwmon-today show >/dev/null 2>&1
+		/usr/libexec/nlbwmon-lastseen refresh >/dev/null 2>&1
+
+		printf '{ "reset": true }\n'
+	;;
+
 	*)
-		echo "Usage: $0 {commit|download|periods|restore|today-baseline|last-seen|daily-history}" >&2
+		echo "Usage: $0 {commit|download|periods|restore|today-baseline|last-seen|daily-history|reset-all}" >&2
 		exit 1
 	;;
 esac

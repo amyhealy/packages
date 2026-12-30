@@ -1020,6 +1020,32 @@ return view.extend({
 			range.appendChild(btn);
 		}, this));
 
+		/* 清除全部统计数据与自定义状态（nlbwmon 数据库、每日历史、今日基线、
+		 * 接入记录、最后一次连接），重启服务后从头重新计数。 */
+		const resetBtn = E('button', {
+			'type': 'button',
+			'class': 'daily-range-btn daily-reset-btn'
+		}, _('清除所有数据'));
+
+		resetBtn.addEventListener('click', L.bind(function(ev) {
+			ev.preventDefault();
+			if (resetBtn.disabled)
+				return;
+			if (!window.confirm(_('确定清除所有流量统计数据并重新计数吗？此操作不可恢复。')))
+				return;
+			resetBtn.disabled = true;
+			return fs.exec('/usr/libexec/nlbwmon-action', [ 'reset-all' ]).then(function(res) {
+				if (!res || res.code != 0)
+					throw new Error((res && (res.stderr || res.stdout)) || _('清除失败'));
+				window.location.reload(true);
+			}).catch(function(err) {
+				resetBtn.disabled = false;
+				ui.addNotification(null, E('p', [ _('清除所有数据失败：%s').format(err.message || err) ]));
+			});
+		}, this));
+
+		range.appendChild(resetBtn);
+
 		root.appendChild(E('div', { 'class': 'daily-toolbar' }, [ range ]));
 
 		/* 全屏按 2 列排布时，每张图可用宽度约为容器一半（减去列间距），

@@ -58,6 +58,9 @@
 				"/usr/libexec/nlbwmon-action restore": [
 					"exec"
 				],
+				"/usr/libexec/nlbwmon-action reset-all": [
+					"exec"
+				],
 				"/usr/share/nlbwmon/protocols": [
 					"write"
 				]
