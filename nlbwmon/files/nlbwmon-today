@@ -1,6 +1,6 @@
 #!/bin/sh
 # nlbwmon 默认按自然月累计（database_interval '1'），本身没有单日统计。
-# 这里在 nlbwmon 数据库目录维护两份文件：
+# 这里在 /etc/nlbwmon 维护两份文件（目录不存在时自动创建）：
 #   today-baseline.json   当天零点后的首个当前周期累计（前端用 当前累计 - 基线 得今日流量/今日连接数；
 #                         另含 l7base / l7conns 按协议名的当前周期累计字节与累计连接数，
 #                         用于计算当日各协议流量与当日各协议连接数）
@@ -24,11 +24,27 @@
 #   nlbwmon-today history  输出每日历史 JSON（含今天尚未结算的实时数据，作为最后一根柱）
 #   nlbwmon-today record   手动补算并记录某一天（默认昨天），调试用
 
-DBDIR="$(uci -q get 'nlbwmon.@nlbwmon[0].database_directory' 2>/dev/null)"
-[ -n "$DBDIR" ] || DBDIR="/var/lib/nlbwmon"
-FILE="$DBDIR/today-baseline.json"
-TSV="$DBDIR/daily-history.tsv"
+STATEDIR="/etc/nlbwmon"
+FILE="$STATEDIR/today-baseline.json"
+TSV="$STATEDIR/daily-history.tsv"
 KEEP=180
+
+mkdir -p "$STATEDIR" 2>/dev/null || true
+
+# 兼容旧版：把以前写在 nlbwmon 数据库目录里的状态文件搬到 /etc/nlbwmon
+migrate_legacy() {
+	local olddir old base
+	olddir="$(uci -q get 'nlbwmon.@nlbwmon[0].database_directory' 2>/dev/null)"
+	[ -n "$olddir" ] || olddir="/var/lib/nlbwmon"
+	[ "$olddir" != "$STATEDIR" ] && [ -d "$olddir" ] || return 0
+	mkdir -p "$STATEDIR" 2>/dev/null || return 0
+	for old in "$olddir"/today-baseline.json "$olddir"/daily-history.tsv "$olddir"/access-*.macs "$olddir"/before-reset-*.json; do
+		[ -f "$old" ] || continue
+		base="${old##*/}"
+		[ -e "$STATEDIR/$base" ] && continue
+		mv -f "$old" "$STATEDIR/$base" 2>/dev/null || cp -f "$old" "$STATEDIR/$base" 2>/dev/null || true
+	done
+}
 
 file_date() {
 	[ -f "$FILE" ] || return 0
@@ -59,7 +75,7 @@ access_observations() {
 
 sample_access() {
 	local day="$1" f tmp
-	f="$DBDIR/access-$day.macs"
+	f="$STATEDIR/access-$day.macs"
 	tmp="/tmp/nlbw-access.$$"
 	{
 		if [ -f "$f" ]; then cat "$f" || return 1; fi
@@ -163,7 +179,7 @@ calc_day() {
 	printf '%s\n' "$scope" | sed '1d' > "$afile"
 
 	# 当日首次确认的接入类型，未命中不推断为有线
-	wfile="$DBDIR/access-$day.macs"
+	wfile="$STATEDIR/access-$day.macs"
 	haswifi=0
 	[ -f "$wfile" ] && haswifi=1
 
@@ -486,7 +502,7 @@ calc_day() {
 
 snapshot() {
 	local day="$1" cur csv tmp
-	mkdir -p "$DBDIR" 2>/dev/null
+	mkdir -p "$STATEDIR" 2>/dev/null
 
 	cur="$(file_date)"
 	[ "$cur" = "$day" ] && return 0
@@ -652,14 +668,14 @@ record_day() {
 	row="$(calc_day "$day")" || return 1
 	[ -n "$row" ] || return 1
 
-	mkdir -p "$DBDIR" 2>/dev/null
+	mkdir -p "$STATEDIR" 2>/dev/null
 	printf '%s\n' "$row" >> "$TSV" || return 1
 
 	if [ "$(wc -l < "$TSV" 2>/dev/null || echo 0)" -gt "$KEEP" ]; then
 		tail -n "$KEEP" "$TSV" > "$TSV.tmp.$$" && mv -f "$TSV.tmp.$$" "$TSV"
 	fi
 	# 同步清理超过保留期的无线 MAC 并集文件
-	find "$DBDIR" -maxdepth 1 \( -name 'wifi-*.macs' -o -name 'access-*.macs' \) -mtime +"$KEEP" -exec rm -f {} \; 2>/dev/null
+	find "$STATEDIR" -maxdepth 1 \( -name 'wifi-*.macs' -o -name 'access-*.macs' \) -mtime +"$KEEP" -exec rm -f {} \; 2>/dev/null
 	return 0
 }
 
@@ -886,14 +902,14 @@ zero_after_reset() {
 	local day="$1" tmp="$FILE.reset.$$"
 	[ "$(date +%F)" = "$day" ] && [ "$(file_date)" = "$day" ] || return 1
 	hist_has "$day" && return 1
-	cp -p "$FILE" "$DBDIR/before-reset-$day-$$.json" || return 1
+	cp -p "$FILE" "$STATEDIR/before-reset-$day-$$.json" || return 1
 	printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{},"reset":true}\n' "$day" > "$tmp" &&
 		mv -f "$tmp" "$FILE" && logger -t nlbwmon-today "Counter reset confirmed for $day; using zero baseline"
 }
 
 daemon() {
 	local day hm stamp prev candidate
-	mkdir -p "$DBDIR" || return 1
+	mkdir -p "$STATEDIR" || return 1
 	while true; do
 		stamp="$(date +%Y-%m-%d_%H%M)"
 		day="${stamp%_*}"
@@ -919,6 +935,8 @@ daemon() {
 		sleep 5
 	done
 }
+
+migrate_legacy
 
 case "$1" in
 	daemon)

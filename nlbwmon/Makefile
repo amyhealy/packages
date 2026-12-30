@@ -39,6 +39,7 @@ define Package/nlbwmon/install
 	$(INSTALL_BIN) ./files/nlbwmon.init $(1)/etc/init.d/nlbwmon
 	$(INSTALL_BIN) ./files/nlbwmon-lastseen.init $(1)/etc/init.d/nlbwmon-lastseen
 	$(INSTALL_BIN) ./files/nlbwmon-today.init $(1)/etc/init.d/nlbwmon-today
+	$(INSTALL_DIR) $(1)/etc/nlbwmon
 	$(INSTALL_DIR) $(1)/etc/config
 	$(INSTALL_CONF) ./files/nlbwmon.config $(1)/etc/config/nlbwmon
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface

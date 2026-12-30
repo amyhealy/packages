@@ -23,7 +23,7 @@
 #      曾经因此导致已离线主机每次刷新页面都被刷新成当前时间。
 #
 # 状态文件放在 /tmp（tmpfs）供页面快速读取，同时节流（默认每 5 分钟一次，或
-# 关机/停止服务时强制）备份到 nlbwmon 数据库目录（如 /mnt/.../nlbwmon/last-seen.dat），
+# 关机/停止服务时强制）备份到 /etc/nlbwmon/last-seen.dat（目录不存在时自动创建），
 # 重启后先恢复再采样，避免重启前连接过的主机全部变成 `-`。
 #
 # 用法：
@@ -35,24 +35,35 @@
 #   nlbwmon-lastseen save     立即把当前状态强制写入持久化备份
 
 TMPDIR="/tmp/nlbwmon-lastseen"
+STATEDIR="/etc/nlbwmon"
 STATE="$TMPDIR/last-seen.dat"
 PREV="$TMPDIR/counters.prev"
 KEEP=31536000	# 365 天没再出现的 MAC 从记录里清掉
 INTERVAL=30	# daemon 采样间隔（秒）
 PERSIST_THROTTLE=300	# 状态备份到 flash 的最小间隔（秒）
 
+mkdir -p "$STATEDIR" 2>/dev/null || true
+
 persist_path() {
-	_pdir="$(uci -q get nlbwmon.@nlbwmon[0].database_directory 2>/dev/null)"
-	[ -n "$_pdir" ] || return 1
-	case "$_pdir" in
-		/tmp|/tmp/*) return 1 ;;
-	esac
-	[ -d "$_pdir" ] || return 1
-	printf '%s/last-seen.dat' "$_pdir"
+	mkdir -p "$STATEDIR" 2>/dev/null || return 1
+	printf '%s/last-seen.dat' "$STATEDIR"
+}
+
+# 兼容旧版：以前备份在 nlbwmon 数据库目录，若 /etc/nlbwmon 还没有则搬过来
+migrate_legacy() {
+	local olddir _pfile
+	_pfile="$STATEDIR/last-seen.dat"
+	[ -s "$_pfile" ] && return 0
+	olddir="$(uci -q get nlbwmon.@nlbwmon[0].database_directory 2>/dev/null)"
+	[ -n "$olddir" ] && [ "$olddir" != "$STATEDIR" ] || return 0
+	[ -s "$olddir/last-seen.dat" ] || return 0
+	mkdir -p "$STATEDIR" 2>/dev/null || return 0
+	mv -f "$olddir/last-seen.dat" "$_pfile" 2>/dev/null || cp -f "$olddir/last-seen.dat" "$_pfile" 2>/dev/null || true
 }
 
 load_state() {
 	[ -s "$STATE" ] && return 0
+	migrate_legacy
 	_pfile="$(persist_path)" || return 0
 	[ -n "$_pfile" ] && [ -s "$_pfile" ] || return 0
 	mkdir -p "$TMPDIR" 2>/dev/null
