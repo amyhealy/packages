@@ -1226,8 +1226,7 @@ return view.extend({
 				dayTip: function(dd) {
 					return weekdayStr(dd) + '\n' +
 						'每日总流量: ' + formatDailyBytes(dd.bytes) + '\n' +
-						'客户端: ' + dd.hosts + '\n' +
-						'连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns));
+						'客户端: ' + dd.hosts;
 				},
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
@@ -1261,8 +1260,7 @@ return view.extend({
 				dayTip: function(dd) {
 					return weekdayStr(dd) + '\n' +
 						'每日IPv4流量: ' + (dd.bytes4 === null ? '-' : formatDailyBytes(dd.bytes4)) + '\n' +
-						'每日总流量: ' + formatDailyBytes(dd.bytes) + '\n' +
-						'客户端: ' + dd.hosts;
+						'每日总流量: ' + formatDailyBytes(dd.bytes);
 				},
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
@@ -1296,8 +1294,7 @@ return view.extend({
 				dayTip: function(dd) {
 					return weekdayStr(dd) + '\n' +
 						'每日IPv6流量: ' + (dd.bytes6 === null ? '-' : formatDailyBytes(dd.bytes6)) + '\n' +
-						'每日总流量: ' + formatDailyBytes(dd.bytes) + '\n' +
-						'客户端: ' + dd.hosts;
+						'每日总流量: ' + formatDailyBytes(dd.bytes);
 				},
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
@@ -1343,8 +1340,7 @@ return view.extend({
 				dayTip: function(dd) {
 					return weekdayStr(dd) + '\n' +
 						'每日总连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns)) + '\n' +
-						'客户端: ' + dd.hosts + '\n' +
-						'流量: ' + formatDailyBytes(dd.bytes);
+						'客户端: ' + dd.hosts;
 				},
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
@@ -1387,9 +1383,7 @@ return view.extend({
 				dayTip: function(dd) {
 					return weekdayStr(dd) + '\n' +
 						'每日协议流量: ' + (dd.protoBytes ? formatDailyBytes(protoBytesTotal(dd)) : '-') + '\n' +
-						'活跃协议数: ' + (dd.protocols ? dd.protocols.length : '-') + '\n' +
-						'每日总流量: ' + formatDailyBytes(dd.bytes) + '\n' +
-						'连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns));
+						'活跃协议数: ' + (dd.protocols ? dd.protocols.length : '-');
 				},
 				segTip: function(dd, seg, pct) {
 					return '协议: ' + protoLabel(seg[0]) + '\n' +
@@ -1446,14 +1440,12 @@ return view.extend({
 				},
 				dayTip: function(dd) {
 					let tip = weekdayStr(dd) + '\n' +
-						'每日主机数: ' + dd.hosts + '\n';
+						'每日主机数: ' + dd.hosts;
 
 					if (dd.wifiHosts !== null && dd.wiredHosts !== null)
-						tip += '无线: ' + dd.wifiHosts + ' / 有线: ' + dd.wiredHosts + ' / 未识别: ' + dd.unknownHosts + '\n';
+						tip += '\n无线: ' + dd.wifiHosts + ' / 有线: ' + dd.wiredHosts + ' / 未识别: ' + dd.unknownHosts;
 
-					return tip +
-						'流量: ' + formatDailyBytes(dd.bytes) + '\n' +
-						'连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns));
+					return tip;
 				},
 				segTip: function(dd, seg, pct) {
 					return '接入方式: ' + (seg[0] === 'wifi' ? '无线' : (seg[0] === 'wired' ? '有线' : '未识别')) + '\n' +
