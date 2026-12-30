@@ -1223,7 +1223,6 @@ return view.extend({
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
 						'流量: ' + formatDailyBytes(seg[1]) + ' (' + pct + '%)' + '\n' +
-						'当日连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns)) + '\n' +
 						'日期: ' + dateStr(dd);
 				}
 			},
@@ -1341,7 +1340,6 @@ return view.extend({
 				segTip: function(dd, seg, pct) {
 					return '主机: ' + hostLabel(seg[0]) + '\n' +
 						'连接数: ' + formatDailyConns(seg[1]) + ' (' + pct + '%)' + '\n' +
-						'当日总流量: ' + formatDailyBytes(dd.bytes) + '\n' +
 						'日期: ' + dateStr(dd);
 				}
 			},
@@ -1387,7 +1385,6 @@ return view.extend({
 				segTip: function(dd, seg, pct) {
 					return '协议: ' + seg[0] + '\n' +
 						'当日流量: ' + formatDailyBytes(seg[1]) + ' (' + pct + '%)\n' +
-						'当日协议流量合计: ' + formatDailyBytes(protoBytesTotal(dd)) + '\n' +
 						'日期: ' + dateStr(dd);
 				}
 			},
@@ -1452,7 +1449,6 @@ return view.extend({
 				segTip: function(dd, seg, pct) {
 					return '接入方式: ' + (seg[0] === 'wifi' ? '无线' : (seg[0] === 'wired' ? '有线' : '未识别')) + '\n' +
 						'主机数: ' + seg[1] + ' (' + pct + '%)\n' +
-						'每日主机数: ' + dd.hosts + '\n' +
 						'日期: ' + dateStr(dd);
 				}
 			}

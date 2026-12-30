@@ -79,6 +79,68 @@ sample_access() {
 	fi
 }
 
+# 静态租约白名单口径（与页面「流量分布」一致）：
+# 首行 0=未配置静态租约（不过滤），1=过滤；随后每行一个属于白名单的 MAC。
+# 种子是 /etc/config/dhcp 里 config host 的 ip/mac；nlbw 记录里使用静态租约 IP 的
+# 其它网卡 / 随机 MAC 一并纳入（同一台设备换了 MAC 时仍算白名单内）。
+lease_scope_macs() {
+	{
+		printf '@CFG\n'
+		uci -q show dhcp 2>/dev/null
+		printf '@NLBW\n'
+		/usr/sbin/nlbw -c csv -s, -g mac,ip,family 2>/dev/null
+	} | awk '
+		$0 == "@CFG" { sec = "cfg"; next }
+		$0 == "@NLBW" { sec = "nlbw"; next }
+		sec == "cfg" {
+			if ($0 !~ /^dhcp\.@host\[[0-9]+\]\.(mac|ip)=/)
+				next
+			key = ($0 ~ /\.mac=/) ? "m" : "i"
+			v = $0
+			sub(/^[^=]*=/, "", v)
+			gsub(/\047/, "", v)
+			gsub(/"/, "", v)
+			n = split(v, a, /[ \t]+/)
+			for (i = 1; i <= n; i++) {
+				t = a[i]
+				if (t == "") continue
+				if (key == "m") {
+					t = toupper(t)
+					if (!(t in smac)) { smac[t] = 1; scount++ }
+				} else {
+					t = tolower(t)
+					if (!(t in sip)) { sip[t] = 1; scount++ }
+				}
+			}
+			next
+		}
+		sec == "nlbw" {
+			split($0, f, ",")
+			for (i = 1; i <= 12; i++) {
+				gsub(/"/, "", f[i])
+				gsub(/^[ \t]+|[ \t]+$/, "", f[i])
+			}
+			if (!header) {
+				for (i = 1; i <= 12; i++) if (f[i] != "") col[f[i]] = i
+				header = (col["mac"] && col["ip"])
+				next
+			}
+			if (!header) next
+			m = toupper(f[col["mac"]])
+			ip = tolower(f[col["ip"]])
+			if (ip ~ /%/) sub(/%.*/, "", ip)
+			if (m != "" && m != "00:00:00:00:00:00" && (ip in sip))
+				smac[m] = 1
+			next
+		}
+		END {
+			if (scount == 0) { print "0"; exit }
+			print "1"
+			for (m in smac) print m
+		}
+	'
+}
+
 # 计算某天的每日流量：
 #   输出一行 TSV「日期<TAB>总字节<TAB>主机数<TAB>主Host MAC<TAB>主Host 名称<TAB>连接总数<TAB>各主机明细」
 #   各主机明细格式为 MAC=字节=连接数，多个主机用逗号分隔（前端每日流量/连接/主机柱状图按占比堆叠分段用）
@@ -86,10 +148,19 @@ sample_access() {
 #   无有效数据/CSV 解析失败时返回非 0。
 calc_day() {
 	local day="$1" csv btmp ctmp b4tmp b6tmp v4v6 line total rest hosts ctotal topmac pairs name wfile haswifi wlist
+	local l7tmp l7ctmp l7mtmp l7mctmp hasl7 hasl7c hasl7m hasl7mc afile scope filter_on
 	[ -n "$day" ] || return 1
 
 	csv="$(/usr/sbin/nlbw -c csv -s, -g mac,family 2>/dev/null)" || return 1
 	[ -n "$csv" ] || return 1
+
+	# 静态租约白名单（与页面主机表同口径）：白名单外的路由器自身 / 随机 MAC 不计入
+	# 当日总量、主机清单和协议分布，保证总流量与协议数据口径一致。
+	afile="/tmp/nlbwmon-allow.$$"
+	scope="$(lease_scope_macs)" || scope="0"
+	filter_on="$(printf '%s\n' "$scope" | head -n 1)"
+	[ "$filter_on" = "1" ] || filter_on=0
+	printf '%s\n' "$scope" | sed '1d' > "$afile"
 
 	# 当日首次确认的接入类型，未命中不推断为有线
 	wfile="$DBDIR/access-$day.macs"
@@ -132,10 +203,16 @@ calc_day() {
 
 	l7tmp="/tmp/nlbwmon-l7base.$$"
 	l7ctmp="/tmp/nlbwmon-l7conns.$$"
+	l7mtmp="/tmp/nlbwmon-l7mbase.$$"
+	l7mctmp="/tmp/nlbwmon-l7mconns.$$"
 	: > "$l7tmp"
 	: > "$l7ctmp"
+	: > "$l7mtmp"
+	: > "$l7mctmp"
 	hasl7=0
 	hasl7c=0
+	hasl7m=0
+	hasl7mc=0
 	if grep -q '"l7base"' "$FILE" 2>/dev/null; then
 		hasl7=1
 		sed -n 's/.*"l7base":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
@@ -148,9 +225,27 @@ calc_day() {
 			tr ',' '\n' |
 			sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1=\2/p' > "$l7ctmp"
 	fi
+	if grep -q '"l7mbase"' "$FILE" 2>/dev/null; then
+		hasl7m=1
+		sed -n 's/.*"l7mbase":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+			tr ',' '\n' |
+			sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1=\2/p' > "$l7mtmp"
+	fi
+	if grep -q '"l7mconns"' "$FILE" 2>/dev/null; then
+		hasl7mc=1
+		sed -n 's/.*"l7mconns":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+			tr ',' '\n' |
+			sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1=\2/p' > "$l7mctmp"
+	fi
 
-	line="$(printf '%s\n' "$csv" | awk -F, -v bfile="$btmp" -v cbfile="$ctmp" -v b4file="$b4tmp" -v b6file="$b6tmp" -v v4v6="$v4v6" -v wfile="$wfile" -v haswifi="$haswifi" '
+	line="$(printf '%s\n' "$csv" | awk -F, -v bfile="$btmp" -v cbfile="$ctmp" -v b4file="$b4tmp" -v b6file="$b6tmp" -v v4v6="$v4v6" -v wfile="$wfile" -v haswifi="$haswifi" -v filter_on="$filter_on" -v afile="$afile" '
 		BEGIN {
+			if (filter_on == 1) {
+				while ((getline l < afile) > 0) {
+					l = toupper(l); gsub(/[ \t\r]/, "", l); if (l != "") allow[l] = 1
+				}
+				close(afile);
+			}
 			while ((getline l < bfile) > 0) {
 				split(l, kv, " ");
 				if (kv[1] != "")
@@ -197,6 +292,8 @@ calc_day() {
 			gsub(/"/, "", mac);
 			mac = toupper(mac);
 			if (mac == "" || mac == "00:00:00:00:00:00")
+				next;
+			if (filter_on == 1 && !(mac in allow))
 				next;
 			rx = $col["rx_bytes"]; gsub(/"/, "", rx);
 			tx = $col["tx_bytes"]; gsub(/"/, "", tx);
@@ -253,61 +350,101 @@ calc_day() {
 			}
 			printf "%.0f\t%.0f\t%.0f\t%s\t%s\t%s\n", total, hosts, ctotal, topmac, pairs, (haswifi == 1 ? ("+" wmacs "\t+" lmacs) : "");
 		}
-	')" || { rm -f "$btmp" "$ctmp" "$b4tmp" "$b6tmp" "$l7tmp" "$l7ctmp"; return 1; }
+	')" || { rm -f "$btmp" "$ctmp" "$b4tmp" "$b6tmp" "$l7tmp" "$l7ctmp" "$l7mtmp" "$l7mctmp" "$afile"; return 1; }
 	rm -f "$btmp" "$ctmp" "$b4tmp" "$b6tmp"
-	[ -n "$line" ] || { rm -f "$l7tmp" "$l7ctmp"; return 1; }
+	[ -n "$line" ] || { rm -f "$l7tmp" "$l7ctmp" "$l7mtmp" "$l7mctmp" "$afile"; return 1; }
 
 	total="${line%%	*}"
 
 	# 当日各协议流量与连接数：按 layer7 聚合的当前周期累计（字节 + 连接数），
-	# 分别与 l7base / l7conns 基线相减得当日增量，再各自按当日总流量 / 当日总连接数归一化
-	# （掩盖 mac/family 与 layer7 两种聚合口径的微小差异），以「协议=字节=连接数」竖线分隔
-	# 写入第 8 列（每日协议汇总按字节堆叠、应用层协议表按此取今日流量与今日连接数）；
-	# 基线缺 l7base / l7conns（升级当天）时按当前累计各协议占比分摊当日总量，保证合计≈当日总量。
+	# 只统计白名单主机（与主机表 / 当日总量同口径），分别与 l7mbase / l7mconns 逐主机逐协议基线
+	# 相减得当日增量，再按当日总量 / 当日总连接数归一化，以「协议=字节=连接数」竖线分隔
+	# 写入第 8 列（每日协议汇总按字节堆叠、应用层协议表按此取今日流量与今日连接数）。
+	# 旧基线缺逐主机协议基线时按各主机总基线的占比分摊聚合 l7base，兼容升级当天。
 	ctotal="$(printf '%s\n' "$line" | awk -F '\t' '{print $3}')"
-	l7csv="$(/usr/sbin/nlbw -c csv -s, -g layer7 2>/dev/null)" || l7csv=""
+	l7csv="$(/usr/sbin/nlbw -c csv -s, -g mac,layer7 2>/dev/null)" || l7csv=""
 	protos=""
 	if [ -n "$l7csv" ]; then
-		protos="$(printf '%s\n' "$l7csv" | awk -F, -v bfile="$l7tmp" -v cbfile="$l7ctmp" -v hasl7="$hasl7" -v hasl7c="$hasl7c" -v daytotal="$total" -v dayconns="$ctotal" '
+		protos="$(printf '%s\n' "$l7csv" | awk -F, -v bfile="$btmp" -v cbfile="$ctmp" -v l7bfile="$l7tmp" -v l7cbfile="$l7ctmp" -v l7mbfile="$l7mtmp" -v l7mcbfile="$l7mctmp" -v hasl7="$hasl7" -v hasl7c="$hasl7c" -v hasl7m="$hasl7m" -v hasl7mc="$hasl7mc" -v filter_on="$filter_on" -v afile="$afile" -v daytotal="$total" -v dayconns="$ctotal" '
 			BEGIN {
+				if (filter_on == 1) {
+					while ((getline l < afile) > 0) {
+						l = toupper(l); gsub(/[ \t\r]/, "", l); if (l != "") allow[l] = 1
+					}
+					close(afile);
+				}
+				sumBase = 0; sumCbase = 0;
 				while ((getline l < bfile) > 0) {
-					p = index(l, "=");
-					if (p > 0) l7base[substr(l, 1, p - 1)] = substr(l, p + 1) + 0;
+					split(l, kv, " ");
+					if (kv[1] != "") { base[toupper(kv[1])] = kv[2] + 0; sumBase += kv[2] + 0; }
 				}
 				close(bfile);
 				while ((getline l < cbfile) > 0) {
+					split(l, kv, " ");
+					if (kv[1] != "") { cbase[toupper(kv[1])] = kv[2] + 0; sumCbase += kv[2] + 0; }
+				}
+				close(cbfile);
+				while ((getline l < l7bfile) > 0) {
+					p = index(l, "=");
+					if (p > 0) l7base[substr(l, 1, p - 1)] = substr(l, p + 1) + 0;
+				}
+				close(l7bfile);
+				while ((getline l < l7cbfile) > 0) {
 					p = index(l, "=");
 					if (p > 0) l7conns[substr(l, 1, p - 1)] = substr(l, p + 1) + 0;
 				}
-				close(cbfile);
+				close(l7cbfile);
+				while ((getline l < l7mbfile) > 0) {
+					p = index(l, "=");
+					if (p > 0) l7mbase[substr(l, 1, p - 1)] = substr(l, p + 1) + 0;
+				}
+				close(l7mbfile);
+				while ((getline l < l7mcbfile) > 0) {
+					p = index(l, "=");
+					if (p > 0) l7mconns[substr(l, 1, p - 1)] = substr(l, p + 1) + 0;
+				}
+				close(l7mcbfile);
 			}
 			NR == 1 {
 				for (i = 1; i <= NF; i++) {
 					name = $i; gsub(/"/, "", name);
 					col[name] = i;
 				}
-				ok = (col["layer7"] && col["rx_bytes"] && col["tx_bytes"]);
+				ok = (col["mac"] && col["layer7"] && col["rx_bytes"] && col["tx_bytes"]);
 				next;
 			}
 			ok {
+				mac = $col["mac"]; gsub(/"/, "", mac); mac = toupper(mac);
+				if (mac == "" || mac == "00:00:00:00:00:00") next;
+				if (filter_on == 1 && !(mac in allow)) next;
 				nm = $col["layer7"]; gsub(/"/, "", nm);
 				if (nm == "") nm = "other";
 				gsub(/[|=",\\]/, "", nm);
 				rx = $col["rx_bytes"]; gsub(/"/, "", rx);
 				tx = $col["tx_bytes"]; gsub(/"/, "", tx);
-				l7cur[nm] += (rx + tx);
-				if (col["conns"]) { cn = $col["conns"]; gsub(/"/, "", cn); l7curc[nm] += (cn + 0); }
+				k = mac "|" nm;
+				l7cur[k] += (rx + tx);
+				if (col["conns"]) { cn = $col["conns"]; gsub(/"/, "", cn); l7curc[k] += (cn + 0); }
 			}
 			END {
 				if (!ok) exit 1;
 				l7sum = 0; l7csum = 0;
-				for (nm in l7cur) {
-					v = l7cur[nm];
-					if (hasl7 == 1) v = v - (l7base[nm] + 0);
-					if (v > 0) { l7delta[nm] = v; l7sum += v; }
-					cv = l7curc[nm] + 0;
-					if (hasl7c == 1) cv = cv - (l7conns[nm] + 0);
-					if (cv > 0) { l7cdelta[nm] = cv; l7csum += cv; }
+				for (k in l7cur) {
+					split(k, kp, "|"); mac = kp[1]; nm = kp[2];
+					v = l7cur[k];
+					if (hasl7m == 1) {
+						v = v - (l7mbase[k] + 0);
+					} else if (hasl7 == 1 && sumBase > 0) {
+						v = v - (l7base[nm] + 0) * (base[mac] + 0) / sumBase;
+					}
+					if (v > 0) { l7delta[nm] += v; l7sum += v; }
+					cv = l7curc[k] + 0;
+					if (hasl7mc == 1) {
+						cv = cv - (l7mconns[k] + 0);
+					} else if (hasl7c == 1 && sumCbase > 0) {
+						cv = cv - (l7conns[nm] + 0) * (cbase[mac] + 0) / sumCbase;
+					}
+					if (cv > 0) { l7cdelta[nm] += cv; l7csum += cv; }
 				}
 				if (l7sum <= 0 || daytotal <= 0) exit 1;
 				factor = daytotal / l7sum;
@@ -323,7 +460,7 @@ calc_day() {
 			}
 		')" || protos=""
 	fi
-	rm -f "$l7tmp" "$l7ctmp"
+	rm -f "$l7tmp" "$l7ctmp" "$l7mtmp" "$l7mctmp" "$afile"
 	rest="${line#*	}"
 	hosts="${rest%%	*}"
 	rest="${rest#*	}"
@@ -357,7 +494,7 @@ snapshot() {
 	# 每月 1 日统计周期清零（跨月），基线直接记为 0
 	case "$day" in
 		*-01)
-			printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{}}\n' "$day" > "$FILE" || return 1
+			printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{}}\n' "$day" > "$FILE" || return 1
 			return 0
 		;;
 	esac
@@ -432,28 +569,39 @@ snapshot() {
 
 	[ -s "$tmp" ] || { rm -f "$tmp"; return 1; }
 
-	# 追加 l7base / l7conns：按 layer7 协议名聚合当前周期累计字节与累计连接数
-	l7csv="$(/usr/sbin/nlbw -c csv -s, -g layer7 2>/dev/null)" || l7csv=""
+	# 追加 l7base / l7conns / l7mbase / l7mconns：
+	# 按 layer7 聚合当前周期累计，及逐主机逐协议的累计（当日协议只统计白名单主机用）
+	l7csv="$(/usr/sbin/nlbw -c csv -s, -g mac,layer7 2>/dev/null)" || l7csv=""
 	l7json=""
 	l7cjson=""
+	l7mjson=""
+	l7cmjson=""
 	if [ -n "$l7csv" ]; then
-		l7pair="$(printf '%s\n' "$l7csv" | awk -F, '
+		l7four="$(printf '%s\n' "$l7csv" | awk -F, '
 			NR == 1 {
 				for (i = 1; i <= NF; i++) {
 					name = $i; gsub(/"/, "", name);
 					col[name] = i;
 				}
-				ok = (col["layer7"] && col["rx_bytes"] && col["tx_bytes"]);
+				ok = (col["mac"] && col["layer7"] && col["rx_bytes"] && col["tx_bytes"]);
 				next;
 			}
 			ok {
+				mac = $col["mac"]; gsub(/"/, "", mac); mac = toupper(mac);
+				if (mac == "" || mac == "00:00:00:00:00:00") next;
 				nm = $col["layer7"]; gsub(/"/, "", nm);
 				if (nm == "") nm = "other";
 				gsub(/[|=",\\]/, "", nm);
 				rx = $col["rx_bytes"]; gsub(/"/, "", rx);
 				tx = $col["tx_bytes"]; gsub(/"/, "", tx);
+				k = mac "|" nm;
 				sum[nm] += (rx + tx);
-				if (col["conns"]) { cn = $col["conns"]; gsub(/"/, "", cn); csum[nm] += (cn + 0); }
+				msum[k] += (rx + tx);
+				if (col["conns"]) {
+					cn = $col["conns"]; gsub(/"/, "", cn); cn = cn + 0;
+					csum[nm] += cn;
+					mcsum[k] += cn;
+				}
 			}
 			END {
 				if (!ok) exit 1;
@@ -462,21 +610,35 @@ snapshot() {
 					printf "%s\"%s\":%.0f", (first ? "" : ","), nm, sum[nm];
 					first = 0;
 				}
-				printf "\t";
+				printf "\n";
 				first = 1;
 				for (nm in csum) {
 					printf "%s\"%s\":%.0f", (first ? "" : ","), nm, csum[nm];
 					first = 0;
 				}
+				printf "\n";
+				first = 1;
+				for (k in msum) {
+					printf "%s\"%s\":%.0f", (first ? "" : ","), k, msum[k];
+					first = 0;
+				}
+				printf "\n";
+				first = 1;
+				for (k in mcsum) {
+					printf "%s\"%s\":%.0f", (first ? "" : ","), k, mcsum[k];
+					first = 0;
+				}
+				printf "\n";
 			}
-		')" || l7pair=""
-		l7json="${l7pair%%	*}"
-		l7cjson="${l7pair#*	}"
-		[ "$l7cjson" = "$l7pair" ] && l7cjson=""
+		')" || l7four=""
+		l7json="$(printf '%s\n' "$l7four" | sed -n '1p')"
+		l7cjson="$(printf '%s\n' "$l7four" | sed -n '2p')"
+		l7mjson="$(printf '%s\n' "$l7four" | sed -n '3p')"
+		l7cmjson="$(printf '%s\n' "$l7four" | sed -n '4p')"
 	fi
 	body="$(sed -e '$s/}[[:space:]]*$//' "$tmp" 2>/dev/null | tr -d '\n')"
 	[ -n "$body" ] || { rm -f "$tmp"; return 1; }
-	printf '%s,"l7base":{%s},"l7conns":{%s}}\n' "$body" "$l7json" "$l7cjson" > "$tmp.l7" || { rm -f "$tmp"; return 1; }
+	printf '%s,"l7base":{%s},"l7conns":{%s},"l7mbase":{%s},"l7mconns":{%s}}\n' "$body" "$l7json" "$l7cjson" "$l7mjson" "$l7cmjson" > "$tmp.l7" || { rm -f "$tmp"; return 1; }
 	mv -f "$tmp.l7" "$FILE"
 	rm -f "$tmp"
 }
@@ -571,7 +733,7 @@ show() {
 	if [ "$(file_date)" = "$day" ]; then
 		cat "$FILE"
 	else
-		printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{}}\n' "$day"
+		printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{}}\n' "$day"
 	fi
 }
 
@@ -725,7 +887,7 @@ zero_after_reset() {
 	[ "$(date +%F)" = "$day" ] && [ "$(file_date)" = "$day" ] || return 1
 	hist_has "$day" && return 1
 	cp -p "$FILE" "$DBDIR/before-reset-$day-$$.json" || return 1
-	printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"reset":true}\n' "$day" > "$tmp" &&
+	printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{},"reset":true}\n' "$day" > "$tmp" &&
 		mv -f "$tmp" "$FILE" && logger -t nlbwmon-today "Counter reset confirmed for $day; using zero baseline"
 }
 
