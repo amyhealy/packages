@@ -1,0 +1,261 @@
+#!/bin/sh
+# nlbwmon「最后一次连接」采样脚本：记录每个 MAC 最后一次被路由器观察到在线的时间。
+#
+# 采样时机（关闭了原先每 5 分钟的定时刷新）：
+#   - 打开 nlbwmon 页面 / 手动刷新页面时，前端调用 refresh 立即采样一次，
+#     在线主机的时间戳就取这一瞬间的实际时间（精确到秒，不再对齐到 5 分钟边界）；
+#   - 开机时（/etc/init.d/nlbwmon-lastseen start）只采样一次作为初始记录。
+#
+# 判断依据（任一命中即把该 MAC 的时间刷新为采样时刻 now）：
+#   1) Wi-Fi 关联表：iw dev <AP 接口> station dump 里仍处于关联状态的客户端；
+#   2) 邻居表：br-lan 上状态为 REACHABLE 的 IPv4/IPv6 邻居（最近约 30 秒内确认过可达）；
+#      STALE 不能直接算在线：它只表示表项还没被内核回收，离线主机也会长期停在 STALE
+#      （曾经因此导致已离线主机每次打开/刷新页面都被刷新时间戳）。
+#      ping 探测：STALE/DELAY/PROBE 邻居，以及 DHCP 租约（/tmp/dhcp.leases）和静态租约
+#      （/etc/config/dhcp 的 host 段）里的主机，每个 MAC 取一个地址（优先 IPv4）并行
+#      ping 探测，有回包才算在线——这样在线但暂时没流量、或邻居表条目已被内核回收的
+#      主机仍按页面刷新时刻更新，离线主机 ping 不通保持不动；
+#   3) nlbwmon 当前统计周期计数：与上一次采样相比「主机发出方向」tx_bytes 增长，
+#      仅当上次采样在 10 分钟内才参与比较，避免隔了很久把历史流量误判为现在活跃。
+#      只看 tx 不看 rx：离线主机残留的下载重传只会让 rx 增长（无对应的 tx），
+#      曾经因此导致已离线主机每次刷新页面都被刷新成当前时间。
+#
+# 数据放在 /tmp（tmpfs），不写 flash；重启后文件清空，开机采样一次。
+#
+# 用法：
+#   nlbwmon-lastseen refresh  立即采样一次再输出；前端打开/刷新页面时调用
+#                             （由 /usr/libexec/nlbwmon-action last-seen 转发）
+#   nlbwmon-lastseen show     只输出 {"updated":<epoch>,"hosts":{"MAC":<epoch>}}
+#   nlbwmon-lastseen collect  只执行一次采样（开机初始化/调试用）
+
+TMPDIR="/tmp/nlbwmon-lastseen"
+STATE="$TMPDIR/last-seen.dat"
+PREV="$TMPDIR/counters.prev"
+KEEP=31536000	# 365 天没再出现的 MAC 从记录里清掉
+
+collect() {
+	now="$(date +%s)"
+	mkdir -p "$TMPDIR" || return 1
+	act="$TMPDIR/active.$$"
+	: > "$act"
+
+	# 1) Wi-Fi：仍关联在 AP 上的终端
+	#    station dump 行格式：Station b2:76:2c:cb:3b:dd (on phy1-ap0)
+	for iface in $(iw dev 2>/dev/null | awk '$1 == "Interface" { print $2 }'); do
+		iw dev "$iface" station dump 2>/dev/null | awk '
+			/^Station / {
+				mac = toupper($2);
+				if (length(mac) == 17 && mac != "00:00:00:00:00:00" && mac != "FF:FF:FF:FF:FF:FF")
+					print mac;
+			}'
+	done >> "$act"
+
+	# 2) 邻居表：只看 LAN 桥，WAN 侧是对端设备，不属于局域网主机
+	#    直接采信 REACHABLE；STALE/DELAY/PROBE 记录候选地址供下面 ping 探测
+	#    （DELAY/PROBE 可能是正在地址解析的过渡态，不能直接算在线，也不能跳过）
+	neigh="$TMPDIR/neigh.$$"
+	ip neigh show dev br-lan 2>/dev/null | awk '
+		{
+			mac = "";
+			for (i = 1; i <= NF; i++)
+				if ($i == "lladdr") mac = toupper($(i + 1));
+			if (length(mac) != 17 || mac == "00:00:00:00:00:00" || mac == "FF:FF:FF:FF:FF:FF")
+				next;
+			if ($NF == "REACHABLE")
+				print "A " mac;
+			else if ($NF == "STALE" || $NF == "DELAY" || $NF == "PROBE")
+				print "P " $1 " " mac;
+		}' > "$neigh"
+	awk '$1 == "A" { print $2 }' "$neigh" >> "$act"
+
+	# 2b) ping 候选：邻居表 STALE/DELAY/PROBE + DHCP 租约 + 静态租约（uci dhcp 的 host 段）
+	#     邻居表条目被内核回收后，在线主机靠租约里的地址 ping 通仍能判为在线
+	cand="$TMPDIR/cand.$$"
+	awk '$1 == "P" { print $2, $3 }' "$neigh" > "$cand"
+	awk 'NF >= 4 {
+		mac = toupper($2);
+		if (length(mac) == 17 && mac != "00:00:00:00:00:00" && $3 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)
+			print $3, mac;
+	}' /tmp/dhcp.leases >> "$cand" 2>/dev/null
+	uci -q show dhcp 2>/dev/null | awk -F= '
+		/\.ip=/ {
+			k = $1; sub(/\.ip$/, "", k);
+			v = $2; gsub(/[\047 ]/, "", v);
+			if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) ip[k] = v;
+			next;
+		}
+		/\.mac=/ {
+			k = $1; sub(/\.mac$/, "", k);
+			v = $2; gsub(/[\047]/, "", v);
+			mac[k] = mac[k] " " v;
+			next;
+		}
+		END {
+			for (k in ip) {
+				n = split(mac[k], arr, /[ \t]+/);
+				for (i = 1; i <= n; i++) {
+					m = toupper(arr[i]);
+					if (length(m) == 17) print ip[k], m;
+				}
+			}
+		}' >> "$cand"
+
+	# 每个 MAC 取一个探测地址（优先 IPv4，其次 IPv6），并行 ping -c 1 -W 1，最多等约 1 秒
+	plist="$TMPDIR/probe.$$"
+	awk '{
+		if ($1 !~ /:/) v4[$2] = $1;
+		else if (!($2 in v6)) v6[$2] = $1;
+	}
+	END {
+		for (m in v4) print v4[m], m;
+		for (m in v6) if (!(m in v4)) print v6[m], m;
+	}' "$cand" > "$plist"
+	ok="$TMPDIR/probe-ok.$$"
+	: > "$ok"
+	while read -r pip pmac; do
+		[ -n "$pip" ] || continue
+		case "$pip" in
+			*:*)
+				( ping -6 -c 1 -W 1 -I br-lan "$pip" </dev/null >/dev/null 2>&1 && echo "$pmac" >> "$ok" ) &
+				;;
+			*)
+				( ping -4 -c 1 -W 1 -I br-lan "$pip" </dev/null >/dev/null 2>&1 && echo "$pmac" >> "$ok" ) &
+				;;
+		esac
+	done < "$plist"
+	wait
+	[ -s "$ok" ] && sort -u "$ok" >> "$act"
+	rm -f "$neigh" "$cand" "$plist" "$ok"
+
+	# 3) nlbwmon 计数变化：与上一次采样比较（仅 10 分钟内的快照有效）
+	#    只认主机发出方向 tx_bytes 的增长
+	cur="$TMPDIR/counters.cur"
+	/usr/sbin/nlbw -c csv -s, -g mac 2>/dev/null | awk -F, '
+		NR == 1 {
+			for (i = 1; i <= NF; i++) {
+				name = $i;
+				gsub(/"/, "", name);
+				col[name] = i;
+			}
+			ok = (col["mac"] && col["rx_bytes"] && col["tx_bytes"]);
+			next;
+		}
+		ok {
+			mac = $col["mac"];
+			gsub(/"/, "", mac);
+			mac = toupper(mac);
+			if (length(mac) == 17 && mac != "00:00:00:00:00:00") {
+				rx[mac] += $col["rx_bytes"];
+				tx[mac] += $col["tx_bytes"];
+			}
+		}
+		END {
+			if (!ok)
+				exit 1;
+			for (mac in rx)
+				printf "%s %.0f %.0f\n", mac, rx[mac], tx[mac];
+		}' > "$cur"
+
+	prev_ts="$(cat "$PREV.ts" 2>/dev/null || echo 0)"
+	case "$prev_ts" in
+		''|*[!0-9]*) prev_ts=0 ;;
+	esac
+	if [ -s "$cur" ] && [ -s "$PREV" ] && [ "$prev_ts" -gt 0 ] && [ $((now - prev_ts)) -ge 0 ] && [ $((now - prev_ts)) -le 600 ]; then
+		# 旧格式（只有 rx+tx 两列）直接忽略，等下一次采样重建
+		awk 'NR == FNR { if (NF >= 3) prev[$1] = $3 + 0; else prev[$1] = -1; next }
+			{ if (($1 in prev) && prev[$1] >= 0 && $3 + 0 > prev[$1]) print $1 }' "$PREV" "$cur" >> "$act"
+	fi
+	if [ -s "$cur" ]; then
+		mv -f "$cur" "$PREV"
+		echo "$now" > "$PREV.ts"
+	fi
+	rm -f "$cur"
+
+	[ -f "$STATE" ] || : > "$STATE"
+
+	tmp="$STATE.tmp.$$"
+	if ! awk -v now="$now" -v act="$act" -v keep="$KEEP" '
+		BEGIN {
+			while ((getline line < act) > 0) {
+				gsub(/^[ \t]+|[ \t]+$/, "", line);
+				if (line != "") active[line] = 1;
+			}
+			close(act);
+		}
+		NF == 2 {
+			mac = toupper($1);
+			ts = $2 + 0;
+			if (mac in active) {
+				ts = now + 0;
+				delete active[mac];
+			}
+			if (now - ts <= keep)
+				saved[mac] = ts;
+		}
+		END {
+			for (mac in active)
+				saved[mac] = now + 0;
+			for (mac in saved)
+				printf "%s %d\n", mac, saved[mac];
+		}' "$STATE" > "$tmp"; then
+		rm -f "$tmp" "$act"
+		return 1
+	fi
+
+	mv -f "$tmp" "$STATE"
+	rm -f "$act"
+}
+
+show() {
+	mkdir -p "$TMPDIR" 2>/dev/null
+	now="$(date +%s)"
+	if [ -s "$STATE" ]; then
+		awk -v upd="$now" '
+			BEGIN { printf "{\"updated\":%d,\"hosts\":{", upd + 0; first = 1; }
+			NF == 2 {
+				printf "%s\"%s\":%d", (first ? "" : ","), toupper($1), $2 + 0;
+				first = 0;
+			}
+			END { printf "}}\n"; }
+		' "$STATE"
+	else
+		printf '{"updated":%d,"hosts":{}}\n' "$now"
+	fi
+}
+
+# 互斥锁：多个页面同时打开/刷新时避免并发采样互相覆盖计数快照
+# （busybox sleep 不支持小数，拿不到锁就每秒重试，最多等 5 秒后沿用现有数据）
+collect_locked() {
+	mkdir -p "$TMPDIR" 2>/dev/null || return 1
+	i=0
+	while ! mkdir "$TMPDIR/.lock" 2>/dev/null; do
+		i=$((i + 1))
+		[ "$i" -ge 5 ] && return 0
+		sleep 1
+	done
+	collect
+	rc=$?
+	rmdir "$TMPDIR/.lock" 2>/dev/null
+	return $rc
+}
+
+refresh() {
+	collect_locked
+	show
+}
+
+case "$1" in
+	refresh)
+		refresh
+	;;
+	collect)
+		collect_locked
+	;;
+	show|"")
+		show
+	;;
+	*)
+		echo "Usage: $0 {refresh|show|collect}" >&2
+		exit 1
+	;;
+esac

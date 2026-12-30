@@ -1,0 +1,75 @@
+{
+	"luci-app-nlbwmon": {
+		"description": "Grant UCI access for luci-app-nlbwmon",
+		"read": {
+			"cgi-io": [
+				"exec"
+			],
+			"file": {
+				"/proc/sys/kernel/hostname": [
+					"read"
+				],
+				"/usr/libexec/nlbwmon-action backup": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action download *": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action periods": [
+					"exec"
+				],
+				"/usr/share/nlbwmon/protocols": [
+					"read"
+				],
+				"/usr/libexec/nlbwmon-action today-baseline": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action last-seen": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action daily-history": [
+					"exec"
+				]
+			},
+			"ubus": {
+				"file": [
+					"read"
+				],
+				"luci-rpc": [
+					"getHostHints"
+				],
+				"network.rrdns": [
+					"lookup"
+				]
+			},
+			"uci": [
+				"nlbwmon",
+				"dhcp"
+			]
+		},
+		"write": {
+			"file": {
+				"/tmp/nlbw-restore.tar.gz": [
+					"write"
+				],
+				"/usr/libexec/nlbwmon-action commit": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action restore": [
+					"exec"
+				],
+				"/usr/share/nlbwmon/protocols": [
+					"write"
+				]
+			},
+			"ubus": {
+				"file": [
+					"write"
+				]
+			},
+			"uci": [
+				"nlbwmon"
+			]
+		}
+	}
+}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# 首次启动自动启用实时流量后台采样
+/etc/init.d/vnstat-rt enable
+/etc/init.d/vnstat-rt start
+exit 0

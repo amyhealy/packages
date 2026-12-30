@@ -1,0 +1,20 @@
+{
+	"admin/services/wifihistory": {
+		"title": "Station History",
+		"order": 16,
+		"action": {
+			"type": "view",
+			"path": "status/wifihistory"
+		},
+		"depends": {
+			"acl": [
+				"luci-app-wifihistory"
+			],
+			"uci": {
+				"wireless": {
+					"@wifi-device": true
+				}
+			}
+		}
+	}
+}

@@ -1,0 +1,42 @@
+#!/bin/sh
+# vnstat-rt: 后台每秒采样 /proc/net/dev 的接口字节计数，写入 /tmp 供
+# luci-app-vnstat2「实时」页签计算最近 60 秒速率的滚动曲线。
+# 数据只保存在内存（tmpfs），不产生磁盘写入。
+
+OUT=/tmp/vnstat-rt.data
+KEEP=70
+n=0
+
+: > "$OUT"
+
+while :; do
+	ts=$(date +%s)
+
+	{
+		while IFS= read -r line; do
+			rest=${line#*:}
+			[ "$rest" = "$line" ] && continue
+
+			set -- $rest
+			[ $# -ge 9 ] || continue
+
+			iface=${line%%:*}
+			while :; do
+				case "$iface" in
+					" "*) iface=${iface#?} ;;
+					*) break ;;
+				esac
+			done
+
+			printf '%s %s %s %s\n' "$ts" "$iface" "$1" "$9"
+		done < /proc/net/dev
+	} >> "$OUT"
+
+	n=$((n + 1))
+	if [ $((n % 5)) -eq 0 ]; then
+		cutoff=$((ts - KEEP))
+		awk -v c="$cutoff" '$1 >= c' "$OUT" > "$OUT.tmp" 2>/dev/null && mv "$OUT.tmp" "$OUT"
+	fi
+
+	sleep 1
+done

@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# 后台采样服务：为 luci-app-vnstat2「实时」页签提供最近 60 秒接口速率
+
+USE_PROCD=1
+
+START=95
+STOP=10
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/bin/vnstat-rt
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 0
+	procd_set_param stderr 0
+	procd_close_instance
+}

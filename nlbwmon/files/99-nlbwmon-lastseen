@@ -1,0 +1,5 @@
+#!/bin/sh
+# 首次启动/刷机后启用「最后一次连接」采样（开机采样一次；不常驻）
+/etc/init.d/nlbwmon-lastseen enable
+/etc/init.d/nlbwmon-lastseen start
+exit 0

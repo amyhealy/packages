@@ -1,0 +1,36 @@
+{
+	"luci-app-vnstat2": {
+		"description": "Grant access to LuCI app vnstat2",
+		"read": {
+			"cgi-io": [ "exec" ],
+			"file": {
+				"/bin/cat /tmp/vnstat-rt.data": [ "exec" ],
+				"/usr/bin/vnstat --json f 1": [ "exec" ],
+				"/usr/bin/vnstat --json d -i *": [ "exec" ],
+				"/usr/bin/vnstat --json f -i *": [ "exec" ],
+				"/usr/bin/vnstat --json h -i *": [ "exec" ],
+				"/usr/bin/vnstat --json t -i *": [ "exec" ],
+				"/usr/bin/vnstat --json m -i *": [ "exec" ],
+				"/usr/bin/vnstat --json y -i *": [ "exec" ],
+				"/usr/bin/vnstati -[5dhmsty] -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -d --transparent -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -t --transparent -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -5 --transparent -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -h --transparent -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -m --transparent -i * -o -": [ "exec" ],
+				"/usr/bin/vnstati -y --transparent -i * -o -": [ "exec" ]
+			},
+			"ubus": {
+				"service": [ "list" ]
+			},
+			"uci": [ "vnstat" ]
+		},
+		"write": {
+			"file": {
+				"/usr/bin/vnstat": [ "exec" ]
+			},
+			"uci": [ "vnstat" ]
+		}
+	}
+}
+

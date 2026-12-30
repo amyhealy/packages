@@ -1,0 +1,5 @@
+#!/bin/sh
+# 首次启动/刷机后启用今日流量基线守护进程（之后由 /etc/rc.d 自启）
+/etc/init.d/nlbwmon-today enable
+/etc/init.d/nlbwmon-today start
+exit 0

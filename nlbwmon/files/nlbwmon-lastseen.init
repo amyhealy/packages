@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# 开机时做一次「最后一次连接」初始采样（之后不常驻、不按 5 分钟定时刷新；
+# 打开/手动刷新 nlbwmon 页面时由页面触发 refresh，按实际时间采样）。
+
+START=99
+STOP=10
+
+start() {
+	/usr/libexec/nlbwmon-lastseen collect >/dev/null 2>&1 || true
+}
+
+stop() {
+	return 0
+}

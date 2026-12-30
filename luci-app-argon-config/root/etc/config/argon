@@ -1,0 +1,11 @@
+config global
+	option login_style 'classic'
+	option primary '#31a1a1'
+	option dark_primary '#31a1a1'
+	option blur '10'
+	option blur_dark '10'
+	option transparency '0.5'
+	option transparency_dark '0.5'
+	option mode 'normal'
+	option online_wallpaper 'bing'
+
