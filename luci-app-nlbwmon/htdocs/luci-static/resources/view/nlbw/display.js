@@ -141,6 +141,15 @@ function dayColorOf(date) {
 	return DAY_COLORS[((n % 30) + 30) % 30];
 }
 
+/* 协议名展示：服务端未识别/未归类的协议（空值或 'other'）统一显示为「未知」，
+ * 首页信息汇总的协议柱状图悬浮窗、「应用层协议」表与明细弹窗共用同一展示名，保证各处一致；
+ * 内部匹配（颜色、今日明细）仍用原始键 'other'。 */
+function protoLabel(name) {
+	name = String(name || '');
+
+	return (!name || name.toLowerCase() === 'other') ? '未知' : name;
+}
+
 /* 建立 主机 MAC -> 固定颜色 的映射：颜色直接由 macColor(mac) 哈希决定，完全不依赖流量、
  * IP、静态租约顺序或主机集合排序。同一 MAC 在「流量分布」「IPv6」表和柱状图分段里永远同色，
  * 不论流量多少、主机增减、页面排序或刷新如何变化。
@@ -1383,7 +1392,7 @@ return view.extend({
 						'连接数: ' + (dd.conns === null ? '-' : formatDailyConns(dd.conns));
 				},
 				segTip: function(dd, seg, pct) {
-					return '协议: ' + seg[0] + '\n' +
+					return '协议: ' + protoLabel(seg[0]) + '\n' +
 						'当日流量: ' + formatDailyBytes(seg[1]) + ' (' + pct + '%)\n' +
 						'日期: ' + dateStr(dd);
 				}
@@ -2045,8 +2054,8 @@ return view.extend({
 		const rowColors = [];
 
 		for (let rec of layer7Data) {
-			const name = rec.layer7 || _('other');
-			/* 服务端协议名空值记为 'other'，表格展示名是 _('other')，查今日明细需用原始键 */
+			const name = protoLabel(rec.layer7);
+			/* 服务端协议名空值记为 'other'，表格展示名是「未知」，查今日明细需用原始键 */
 			const pkey = rec.layer7 || 'other';
 			const cell = E('div', name);
 			const tb = todayProtoBytes[pkey];
@@ -2294,7 +2303,7 @@ return view.extend({
 		const rows = [];
 
 		for (let rec of detailData) {
-			const cell = E('div', rec[col] || _('other'));
+			const cell = E('div', (col === 'layer7') ? protoLabel(rec[col]) : (rec[col] || _('other')));
 
 			rows.push([
 				cell,
@@ -2306,12 +2315,12 @@ return view.extend({
 			]);
 
 			rxData.push({
-				label: ['%s: {bytes}'.format(rec[col] || _('other')), cell],
+				label: ['%s: {bytes}'.format((col === 'layer7') ? protoLabel(rec[col]) : (rec[col] || _('other'))), cell],
 				value: rec.rx_bytes
 			});
 
 			txData.push({
-				label: ['%s: {bytes}'.format(rec[col] || _('other')), cell],
+				label: ['%s: {bytes}'.format((col === 'layer7') ? protoLabel(rec[col]) : (rec[col] || _('other'))), cell],
 				value: rec.tx_bytes
 			});
 		}
