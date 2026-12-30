@@ -1,0 +1,38 @@
+# amyhealy/packages
+
+自用 OpenWrt / ImmortalWrt 定制软件包源（feed）。仓库中的包均为**完整包源码**，把原先散落在 `amyhealy/OpenWrt-CI-R7800-Acrh17` 里的插件定制集中过来；原 CI 项目保持原样，不做修改。
+
+## 目录结构
+
+每个顶层包目录都是标准 OpenWrt 包（含 `Makefile`），可直接作为 feed 使用，也可由构建脚本复制到 `./package/<包名>`。
+
+| 目录 | 上游来源 | 定制内容 |
+| --- | --- | --- |
+| `luci-theme-argon/` | [jerrykuku/luci-theme-argon](https://github.com/jerrykuku/luci-theme-argon) `v2.4.8` | 原样保留（Argon 主题本体） |
+| `luci-app-argon-config/` | [jerrykuku/luci-app-argon-config](https://github.com/jerrykuku/luci-app-argon-config) `v2.5.0-beta.1` | `root/etc/config/argon` 默认配置改为自用配色（primary/dark_primary `#31a1a1`、壁纸 `bing`、透明度 `0.5`、字体 `normal`）；新增 `root/etc/uci-defaults/99-argon-default-theme` 首启锁定默认主题 |
+| `nlbwmon/` | [immortalwrt/packages](https://github.com/immortalwrt/packages) `net/nlbwmon`（上游 jow-/nlbwmon `2025.06.02~29236be6`） | 105 条自定义协议表 `files/protocols`；内置 `/usr/libexec/nlbwmon-lastseen`（最后一次连接采样：Wi-Fi 关联/邻居 REACHABLE 直接在线，STALE/DELAY/PROBE 邻居及 DHCP 租约、`uci dhcp` 静态租约主机并行 ping 探测，nlbwmon 计数只认主机发出方向 `tx_bytes` 增长）、`/usr/libexec/nlbwmon-today`（今日流量零点基线守护）、对应 `init.d` 与 `uci-defaults`（含 `99-nlbwmon-rmem` 放大 netlink 缓冲区）；Makefile 安装以上全部文件 |
+| `luci-app-nlbwmon/` | [immortalwrt/luci](https://github.com/immortalwrt/luci) `applications/luci-app-nlbwmon`（`d350e7c` 基线） | `display.js`：静态租约白名单过滤、总流量/今日流量列（当前周期减零点基线）、「最后一次连接」列（`YY/MM/DD HH:MM:SS`，页面打开/刷新时实时采样，超 3 天显示 `-`）、详情弹窗 10 条分页、Okabe-Ito 配色；`nlbwmon-action` 增加 `today-baseline` / `last-seen`（refresh）子命令；rpc ACL 增加 `dhcp` 读取与上述 exec 授权；菜单 `order=11` |
+| `luci-app-wifihistory/` | [immortalwrt/luci](https://github.com/immortalwrt/luci) `applications/luci-app-wifihistory`（`d350e7c` 基线） | `wifihistory.js` 已连接站点按无线接口 `phy0-ap0 → phy0-ap1 → phy1-ap0…`、同接口内按主机 IPv4 数值升序，未连接历史按最近发现时间倒序；菜单从状态页迁到 `admin/services/wifihistory`（`order=16`） |
+| `vnstat2/` | [immortalwrt/packages](https://github.com/immortalwrt/packages) `net/vnstat2`（vnStat 2.14） | `files/vnstat.init` 按 `/etc/vnstat.conf` 的 `DatabaseDir` 解析数据库目录，且仅在 `vnstat.db` 不存在时才执行 `--initdb`（避免每次启动覆盖 btime 导致重启后计数器清零被误判回卷）；新增 `files/50-vnstat-wifi` hotplug：无线 AP 接口（`phyX-apY`）创建时自动写入 `vnstat` uci 并重启/重载 vnstatd，把无线接口纳入监控；新增 `files/99-vnstat-counters` uci-defaults：强制 `/etc/vnstat.conf` 的 `64bitInterfaceCounters 1`，并给 `/etc/init.d/vnstat` 启动命令补 `--sync`（首启只同步计数器基准、不记流量，sysupgrade 保留旧配置时也生效）；Makefile 安装上述文件 |
+| `luci-app-vnstat2/` | [immortalwrt/luci](https://github.com/immortalwrt/luci) `applications/luci-app-vnstat2`（`d350e7c` 基线） | 菜单从 `admin/status/vnstat2` 迁到 `admin/services/vnstat2`（`order=12`，与侧边栏顺序一致）；仅修正独立包目录的 `luci.mk` include 路径 |
+| `ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（ddns-go 6.17.8） | 原样保留（DDNS-GO 后端、`/etc/init.d/ddns-go` 与默认配置） |
+| `luci-app-ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（luci-app-ddns-go 1.6.8） | 同步 `OpenWRT-CI-IPQ60XX/patches/ddns-go/luci-app-ddns-go.json` 的菜单定制：去掉「DDNS-GO Control panel」标签页，`Base Setting` 改名「基础设置」，`admin/services/ddns-go` 设为 `order=70` |
+| `config/` | 复制自 `OpenWrt-CI-R7800-Acrh17/Config` | 构建配置参考文件（`GENERAL.txt`、`IPQ806X-R7800.txt`、`IPQ40XX-ACRH17.txt`），不参与包编译 |
+
+## 使用方式
+
+作为 OpenWrt feed 时，在 `feeds.conf` 中加入：
+
+```
+src-git amyhealy https://github.com/amyhealy/packages.git
+```
+
+也可以直接复制需要的包目录到构建树 `./package/<包名>`。包内的 `luci.mk` 已按顶层目录结构改为 `$(TOPDIR)/feeds/...` 的绝对引用，因此放在 `./package/` 或任意 feed 位置都能正常编译（需先执行过 `./scripts/feeds update -a && ./scripts/feeds install -a`）。
+
+若构建树中已经通过上游 feeds 安装了同名包，复制前需删除 `./feeds/...` 下的同名目录及 `./package/feeds/...` 软链，避免同名包重复定义。
+
+## 更新说明
+
+- 仓库中的包是基于上述上游版本的快照并叠加定制修改；上游若有重要更新需手动同步后再提交。
+- 所有脚本/JS 可做基础校验：`sh -n`、`bash -n`、`node --check`。
+- 默认分支：`main`。
