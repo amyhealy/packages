@@ -1,5 +1,5 @@
 #!/bin/sh
-# 首次启动/刷机后启用「最后一次连接」采样（开机采样一次；不常驻）
+# 首次启动/刷机后启用「最后一次连接」采样服务（常驻后台，每 30 秒采样一次）
 /etc/init.d/nlbwmon-lastseen enable
-/etc/init.d/nlbwmon-lastseen start
+/etc/init.d/nlbwmon-lastseen restart
 exit 0

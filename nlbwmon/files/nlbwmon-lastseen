@@ -1,10 +1,12 @@
 #!/bin/sh
 # nlbwmon「最后一次连接」采样脚本：记录每个 MAC 最后一次被路由器观察到在线的时间。
 #
-# 采样时机（关闭了原先每 5 分钟的定时刷新）：
-#   - 打开 nlbwmon 页面 / 手动刷新页面时，前端调用 refresh 立即采样一次，
-#     在线主机的时间戳就取这一瞬间的实际时间（精确到秒，不再对齐到 5 分钟边界）；
-#   - 开机时（/etc/init.d/nlbwmon-lastseen start）只采样一次作为初始记录。
+# 采样时机：
+#   - 常驻后台服务（/etc/init.d/nlbwmon-lastseen 启动 nlbwmon-lastseen daemon）
+#     每 30 秒采样一次：短暂连接几分钟就断开的主机（例如 BYD 这类 Wi-Fi 终端）
+#     也能被记录，不会因为期间没打开页面而漏掉；
+#   - 打开/手动刷新 nlbwmon 页面时，前端调用 refresh 立即采样一次，
+#     在线主机的时间戳取这一瞬间的实际时间（精确到秒）。
 #
 # 判断依据（任一命中即把该 MAC 的时间刷新为采样时刻 now）：
 #   1) Wi-Fi 关联表：iw dev <AP 接口> station dump 里仍处于关联状态的客户端；
@@ -20,22 +22,67 @@
 #      只看 tx 不看 rx：离线主机残留的下载重传只会让 rx 增长（无对应的 tx），
 #      曾经因此导致已离线主机每次刷新页面都被刷新成当前时间。
 #
-# 数据放在 /tmp（tmpfs），不写 flash；重启后文件清空，开机采样一次。
+# 状态文件放在 /tmp（tmpfs）供页面快速读取，同时节流（默认每 5 分钟一次，或
+# 关机/停止服务时强制）备份到 nlbwmon 数据库目录（如 /mnt/.../nlbwmon/last-seen.dat），
+# 重启后先恢复再采样，避免重启前连接过的主机全部变成 `-`。
 #
 # 用法：
 #   nlbwmon-lastseen refresh  立即采样一次再输出；前端打开/刷新页面时调用
 #                             （由 /usr/libexec/nlbwmon-action last-seen 转发）
 #   nlbwmon-lastseen show     只输出 {"updated":<epoch>,"hosts":{"MAC":<epoch>}}
 #   nlbwmon-lastseen collect  只执行一次采样（开机初始化/调试用）
+#   nlbwmon-lastseen daemon   常驻循环采样（默认 30 秒一次，由 init 脚本 procd 托管）
+#   nlbwmon-lastseen save     立即把当前状态强制写入持久化备份
 
 TMPDIR="/tmp/nlbwmon-lastseen"
 STATE="$TMPDIR/last-seen.dat"
 PREV="$TMPDIR/counters.prev"
 KEEP=31536000	# 365 天没再出现的 MAC 从记录里清掉
+INTERVAL=30	# daemon 采样间隔（秒）
+PERSIST_THROTTLE=300	# 状态备份到 flash 的最小间隔（秒）
+
+persist_path() {
+	_pdir="$(uci -q get nlbwmon.@nlbwmon[0].database_directory 2>/dev/null)"
+	[ -n "$_pdir" ] || return 1
+	case "$_pdir" in
+		/tmp|/tmp/*) return 1 ;;
+	esac
+	[ -d "$_pdir" ] || return 1
+	printf '%s/last-seen.dat' "$_pdir"
+}
+
+load_state() {
+	[ -s "$STATE" ] && return 0
+	_pfile="$(persist_path)" || return 0
+	[ -n "$_pfile" ] && [ -s "$_pfile" ] || return 0
+	mkdir -p "$TMPDIR" 2>/dev/null
+	cp -f "$_pfile" "$STATE.tmp.$$" 2>/dev/null && mv -f "$STATE.tmp.$$" "$STATE"
+}
+
+save_state() {
+	_force="${1:-0}"
+	_pfile="$(persist_path)" || return 0
+	[ -n "$_pfile" ] && [ -s "$STATE" ] || return 0
+	_now="$(date +%s)"
+	_last="$(cat "$TMPDIR/persist.ts" 2>/dev/null || echo 0)"
+	case "$_last" in
+		''|*[!0-9]*) _last=0 ;;
+	esac
+	if [ "$_force" != "1" ] && [ $((_now - _last)) -ge 0 ] && [ $((_now - _last)) -lt "$PERSIST_THROTTLE" ]; then
+		return 0
+	fi
+	if cp -f "$STATE" "$_pfile.tmp.$$" 2>/dev/null && mv -f "$_pfile.tmp.$$" "$_pfile"; then
+		echo "$_now" > "$TMPDIR/persist.ts"
+		return 0
+	fi
+	rm -f "$_pfile.tmp.$$" 2>/dev/null
+	return 1
+}
 
 collect() {
 	now="$(date +%s)"
 	mkdir -p "$TMPDIR" || return 1
+	load_state
 	act="$TMPDIR/active.$$"
 	: > "$act"
 
@@ -204,10 +251,12 @@ collect() {
 
 	mv -f "$tmp" "$STATE"
 	rm -f "$act"
+	save_state
 }
 
 show() {
 	mkdir -p "$TMPDIR" 2>/dev/null
+	load_state
 	now="$(date +%s)"
 	if [ -s "$STATE" ]; then
 		awk -v upd="$now" '
@@ -244,6 +293,21 @@ refresh() {
 	show
 }
 
+on_term() {
+	save_state 1
+	exit 0
+}
+
+daemon() {
+	load_state
+	trap on_term TERM INT
+	while :; do
+		collect_locked
+		sleep "$INTERVAL" &
+		wait $!
+	done
+}
+
 case "$1" in
 	refresh)
 		refresh
@@ -254,8 +318,14 @@ case "$1" in
 	show|"")
 		show
 	;;
+	daemon)
+		daemon
+	;;
+	save)
+		save_state 1
+	;;
 	*)
-		echo "Usage: $0 {refresh|show|collect}" >&2
+		echo "Usage: $0 {refresh|show|collect|daemon|save}" >&2
 		exit 1
 	;;
 esac
