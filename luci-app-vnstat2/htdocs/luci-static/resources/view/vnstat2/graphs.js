@@ -11,9 +11,6 @@
 var RefreshIfaces = [];
 var RefreshTabs = ['5', 'h', 'd', 'm', 'y'];
 var ChartStates = {};
-var TabLoaders = {};
-var TabLoaded = {};
-var ActiveStyle = 's';
 
 /* ---------- 顶部表格按日期着色：黄金角 137.508° 分布 60 色，60 天循环 ---------- */
 const ROW_COLOR_COUNT = 60;
@@ -987,68 +984,33 @@ const callServiceList = rpc.declare({
 
 var isReadonlyView = !L.hasViewPermission() || null;
 
-function ActiveTabStyle() {
-	var secs = document.querySelectorAll('.cbi-section[data-tab]');
-
-	for (var i = 0; i < secs.length; i++) {
-		if (secs[i].offsetParent !== null)
-			return secs[i].getAttribute('data-tab');
-	}
-
-	return ActiveStyle || 's';
-}
-
-function EnsureTabLoaded(style) {
-	if (!style)
-		return;
-
-	ActiveStyle = style;
-
-	if (TabLoaded[style])
-		return;
-
-	TabLoaded[style] = true;
-
-	if (TabLoaders[style])
-		TabLoaders[style]();
-}
-
-function CheckVisibleTab() {
-	EnsureTabLoaded(ActiveTabStyle());
-}
-
 function RefreshGraphs() {
-	/* 只刷新当前可见页签：隐藏页签按需首次加载，避免每分钟把所有页签的
-	 * vnstat/vnstati 调用全部重跑一遍拖慢实时页签与页面响应。 */
-	var style = ActiveTabStyle();
+	RefreshTabs.forEach(function (id) {
+		RefreshIfaces.forEach(function (iface) {
+			if (CHART_TABS[id]) {
+				var state = ChartStates[id + '|' + iface];
 
-	if (!style || style === 's' || !TabLoaded[style] || !TabLoaders[style])
-		return;
+				if (state)
+					LoadChart(id, iface, state);
 
-	RefreshIfaces.forEach(function (iface) {
-		if (CHART_TABS[style]) {
-			var state = ChartStates[style + '|' + iface];
-
-			if (state)
-				LoadChart(style, iface, state);
-
-			return;
-		}
-
-		if (COLOR_TABS[style]) {
-			var img = document.getElementById('graph_' + style + '_' + iface);
-			if (img && img.parentNode) {
-				var bands = img.parentNode.querySelector('.vnstat-row-bands');
-				if (bands)
-					LoadColored(style, iface, img, bands);
+				return;
 			}
-			return;
-		}
 
-		fs.exec_direct('/usr/bin/vnstati', [ '-' + style, '-i', iface, '-o', '-' ], 'blob').then(function(res) {
-			var img = document.getElementById('graph_' + style + '_' + iface);
-			if (img)
-				setBlobImage(img, res);
+			if (COLOR_TABS[id]) {
+				var img = document.getElementById('graph_' + id + '_' + iface);
+				if (img && img.parentNode) {
+					var bands = img.parentNode.querySelector('.vnstat-row-bands');
+					if (bands)
+						LoadColored(id, iface, img, bands);
+				}
+				return;
+			}
+
+			fs.exec_direct('/usr/bin/vnstati', [ '-' + id, '-i', iface, '-o', '-' ], 'blob').then(function(res) {
+				var img = document.getElementById('graph_' + id + '_' + iface);
+				if (img)
+					setBlobImage(img, res);
+			});
 		});
 	});
 }
@@ -1110,7 +1072,6 @@ return view.extend({
 
 			tab.appendChild(rtGrid);
 			tab.firstElementChild.style.display = 'none';
-			TabLoaded['s'] = true;
 			RtStart();
 			return tab;
 		}
@@ -1123,26 +1084,15 @@ return view.extend({
 
 				ChartStates[style + '|' + iface] = state;
 				grid.appendChild(state.card);
+				LoadChart(style, iface, state);
 			});
 
 			tab.appendChild(grid);
-
-			/* 首次切到该页签时才加载数据，避免首屏同时触发全部页签的 vnstat 调用 */
-			TabLoaders[style] = function() {
-				ifaces.forEach(function(iface) {
-					var state = ChartStates[style + '|' + iface];
-
-					if (state)
-						LoadChart(style, iface, state);
-				});
-			};
 			return tab;
 		}
 
-		var pending = [];
-
-		if (COLOR_TABS[style]) {
-			ifaces.forEach(function(iface) {
+		ifaces.forEach(function(iface) {
+			if (COLOR_TABS[style]) {
 				var bands = E('div', {
 					'class': 'vnstat-row-bands',
 					'style': 'position:absolute;left:1.6%;right:1.6%;top:0;bottom:0;z-index:0;pointer-events:none'
@@ -1155,40 +1105,20 @@ return view.extend({
 					'class': 'vnstat-row-cell',
 					'style': 'position:relative;display:inline-block;vertical-align:middle;margin:5px 10px;background:#fff;line-height:0;max-width:calc(100% - 20px)'
 				}, [ bands, img ]));
-				pending.push([ iface, img, bands ]);
+				LoadColored(style, iface, img, bands);
+				return;
+			}
+			fs.exec_direct('/usr/bin/vnstati', [ '-'+style, '-i', iface, '-o', '-' ], 'blob').then(function(res) {
+				var img = tab.querySelector('img[data-iface="%s"]'.format(iface));
+				setBlobImage(img, res);
+				img.alt = _('Could not load graph, no data available: ') + iface;
+				img.align = 'middle';
+				img.style.visibility = 'visible';
+				img.id = 'graph_' + style + '_' + iface;
+				tab.firstElementChild.style.display = 'none';
 			});
-
-			TabLoaders[style] = function() {
-				pending.forEach(function(p) {
-					LoadColored(style, p[0], p[1], p[2]);
-				});
-			};
-			return tab;
-		}
-
-		ifaces.forEach(function(iface) {
-			var img = E('img', {
-				'data-iface': iface,
-				'style': 'visibility:hidden; margin:5px 10px'
-			});
-			tab.appendChild(E('span', {}, img));
-			pending.push([ iface, img ]);
+			tab.appendChild(E('span', {}, E('img', { 'data-iface': iface, 'style': 'visibility:hidden; margin:5px 10px' })));
 		});
-
-		TabLoaders[style] = function() {
-			pending.forEach(function(p) {
-				var iface = p[0], img = p[1];
-
-				fs.exec_direct('/usr/bin/vnstati', [ '-' + style, '-i', iface, '-o', '-' ], 'blob').then(function(res) {
-					setBlobImage(img, res);
-					img.alt = _('Could not load graph, no data available: ') + iface;
-					img.align = 'middle';
-					img.style.visibility = 'visible';
-					img.id = 'graph_' + style + '_' + iface;
-					tab.firstElementChild.style.display = 'none';
-				});
-			});
-		};
 
 		return tab;
 	},
@@ -1205,9 +1135,6 @@ return view.extend({
 		var isRunning = false;
 
 		ChartStates = {};
-		TabLoaders = {};
-		TabLoaded = {};
-		ActiveStyle = 's';
 
 		try {
 			isRunning = data[0]['vnstat']['instances']['instance1']['running'];
@@ -1232,17 +1159,6 @@ return view.extend({
 
 		if (ifaces.length) {
 			ui.tabs.initTabGroup(view.lastElementChild.childNodes);
-
-			/* 切到哪个页签才加载哪个页签的数据（首屏只加载默认的实时页签） */
-			view.lastElementChild.addEventListener('click', function() {
-				window.setTimeout(CheckVisibleTab, 0);
-			});
-
-			/* 挂载后立即拉一次实时数据，无需等首个 1 秒定时器 */
-			window.setTimeout(function() {
-				CheckVisibleTab();
-				RtTick();
-			}, 0);
 
 			view.appendChild(E('div', { 'class': 'right' }, [
 				E('br'),
