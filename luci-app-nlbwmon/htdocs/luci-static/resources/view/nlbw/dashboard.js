@@ -784,25 +784,49 @@ function computeModel() {
     };
   }
 
-  /* 客户端列表 */
+  /* 客户端列表：同一 IP 不同 MAC 合并为同一客户端 */
+  const clientMap = {};
   const clients = [];
   for (const mac in macs) {
     const m = macs[mac];
     if (m.total <= 0 && m.connsT <= 0)
       continue;
     const hi = hostInfo(mac, m.ip);
+    const ip = hi.ip || m.ip || '';
+    const key = ip ? 'ip:' + ip : 'mac:' + mac;
+    let c = clientMap[key];
+    if (!c) {
+      c = clientMap[key] = {
+        key: key,
+        mac: mac,
+        macs: [],
+        ip: ip,
+        name: '',
+        nameBytes: -1,
+        total: 0,
+        rx: 0,
+        tx: 0,
+        conns: 0,
+        lastSeen: 0,
+        online: false
+      };
+      clients.push(c);
+    }
+    if (mac && c.macs.indexOf(mac) < 0)
+      c.macs.push(mac);
+    if (hi.name && m.total > c.nameBytes) {
+      c.name = hi.name;
+      c.nameBytes = m.total;
+    }
     const ts = seenMacs[mac] || 0;
-    clients.push({
-      mac: mac,
-      ip: hi.ip || m.ip || '',
-      name: hi.name || '',
-      total: m.total,
-      rx: m.rxT,
-      tx: m.txT,
-      conns: m.connsT,
-      lastSeen: ts,
-      online: ts > 0 && ts >= updated - ONLINE_WINDOW
-    });
+    c.total += m.total;
+    c.rx += m.rxT;
+    c.tx += m.txT;
+    c.conns += m.connsT;
+    if (ts > c.lastSeen)
+      c.lastSeen = ts;
+    if (ts > 0 && ts >= updated - ONLINE_WINDOW)
+      c.online = true;
   }
 
   const clientList = clients.filter(function(c) { return c.total > 0; })
@@ -815,19 +839,36 @@ function computeModel() {
     })
     .sort(function(a, b) { return b.rate - a.rate; });
 
-  /* 最近活跃客户端：来自 last-seen 全部主机 */
+  /* 最近活跃客户端：来自 last-seen 全部主机，同一 IP 不同 MAC 合并 */
+  const activeMap = {};
   const activeList = [];
   for (const mac in seenMacs) {
     const m = macs[mac];
     const hi = hostInfo(mac, m ? m.ip : '');
+    const ip = hi.ip || (m ? m.ip : '') || '';
     const ts = seenMacs[mac];
-    activeList.push({
-      mac: mac,
-      ip: hi.ip || (m ? m.ip : '') || '',
-      name: hi.name || '',
-      lastSeen: ts,
-      online: ts >= updated - ONLINE_WINDOW
-    });
+    const key = ip ? 'ip:' + ip : 'mac:' + mac;
+    let c = activeMap[key];
+    if (!c) {
+      c = activeMap[key] = {
+        key: key,
+        mac: mac,
+        macs: [],
+        ip: ip,
+        name: '',
+        lastSeen: 0,
+        online: false
+      };
+      activeList.push(c);
+    }
+    if (mac && c.macs.indexOf(mac) < 0)
+      c.macs.push(mac);
+    if (!c.name && hi.name)
+      c.name = hi.name;
+    if (ts > c.lastSeen)
+      c.lastSeen = ts;
+    if (ts >= updated - ONLINE_WINDOW)
+      c.online = true;
   }
   activeList.sort(function(a, b) { return (b.lastSeen || 0) - (a.lastSeen || 0); });
 
@@ -985,10 +1026,11 @@ function clientTip(it, m) {
   const lastTxt = it.lastSeen
     ? fmtAgo(it.lastSeen, m.now) + (it.online ? ' · 在线' : ' · 离线')
     : '未知';
+  const macTxt = (it.macs && it.macs.length ? it.macs : [ it.mac ]).join('、');
   return '<h4>客户端详情</h4>' +
     '<p>地址：' + esc(it.ip || '—') + '</p>' +
     '<p>主机名：' + esc(it.name || '未知设备') + '</p>' +
-    '<p>MAC：' + esc(it.mac) + '</p>' +
+    '<p style="white-space:normal;max-width:260px">MAC：' + esc(macTxt) + '</p>' +
     '<p>流量：' + fmtBytes(it.total) + '（下载 ' + fmtBytes(it.rx) + ' / 上传 ' + fmtBytes(it.tx) + '）</p>' +
     '<p>连接数：' + fmtInt(it.conns) + '</p>' +
     '<p>最后在线：' + esc(lastTxt) + '</p>';
