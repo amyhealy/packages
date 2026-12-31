@@ -7,7 +7,7 @@
 
 /* nlbwmon 首页仪表盘（AdGuard Home 风格）
  * 数据来源：
- *   /usr/libexec/nlbwmon-action {periods|today-baseline|last-seen|daily-history|download|status|start|stop|reset-all}
+ *   /usr/libexec/nlbwmon-action {periods|today-baseline|today-clients|last-seen|daily-history|download|status|start|stop|reset-all}
  * 页面包含：6 张指标卡（今日/周期总流量、IPv4、IPv6、下载、上传、在线主机）、
  * 总流量、客户端排行、应用层协议排行、连接数排行、最近活跃客户端、客户端平均速率。 */
 
@@ -283,17 +283,22 @@ body.dark .nd-tip-float, [data-theme="dark"] .nd-tip-float { background: #23272e
 body.dark .nd-tip-float h4, [data-theme="dark"] .nd-tip-float h4 { color: #e7eaf0; }
 body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c; }
 
-/* 客户端排行弹窗：增加 IPv4/IPv6/上行/下行 四列 */
-.modal:has(.nd-modal-clients) { width: min(900px, 94vw) !important; max-width: min(900px, 94vw) !important; }
-.nd-mhead-grid { display: grid !important; grid-template-columns: minmax(150px, 1.7fr) repeat(5, minmax(76px, 1fr)); gap: 8px; align-items: center; }
+/* 客户端排行弹窗：流量 / IPv4 / IPv6 / 上行 / 下行 各列后增加对应的今日列 */
+.modal:has(.nd-modal-clients) { width: min(1320px, 96vw) !important; max-width: min(1320px, 96vw) !important; }
+/* .modal 为 flex 容器：限制弹窗内容不被 11 列网格的 min-width 撑出弹窗 */
+.nd-modal-clients { min-width: 0 !important; width: 100% !important; max-width: 100% !important; }
+.nd-mhead-grid { display: grid !important; grid-template-columns: minmax(140px, 1.6fr) repeat(10, minmax(92px, 1fr)); gap: 8px; align-items: center; min-width: 1140px; }
+.nd-mhead-grid > span { white-space: nowrap; }
 .nd-mhead-grid > span:not(:first-child) { text-align: right; }
 .nd-mrow {
-  display: grid !important; grid-template-columns: minmax(150px, 1.7fr) repeat(5, minmax(76px, 1fr));
-  gap: 8px; align-items: center; min-height: 48px; padding: 2px 4px; border-radius: 6px;
+  display: grid !important; grid-template-columns: minmax(140px, 1.6fr) repeat(10, minmax(92px, 1fr));
+  gap: 8px; align-items: center; min-height: 48px; padding: 2px 4px; border-radius: 6px; min-width: 1140px;
 }
 .nd-mrow:hover { background: var(--nd-row-hover); }
 .nd-mcell { font-size: 13px; color: var(--nd-text); text-align: right; white-space: nowrap; }
 .nd-mcell.nd-mcell-main { text-align: left; min-width: 0; }
+.nd-modal-list-wide { overflow: auto; padding-right: 0; }
+.nd-modal-list-wide .nd-mhead-grid { position: sticky; top: 0; z-index: 60; background: var(--nd-card-bg); padding-top: 2px; padding-bottom: 8px; }
 
 .nd-more { margin: 6px 0 0 2px; font-size: 14px; line-height: 20px; color: var(--nd-green); background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
 .nd-more:hover { text-decoration: underline; }
@@ -396,6 +401,7 @@ let H = {
   period: 'today',
   data: null,
   baseline: null,
+  todayClients: null,
   lastSeen: null,
   daily: null,
   running: true,
@@ -568,7 +574,8 @@ function loadAll() {
     getAction([ 'daily-history' ]),
     getAction([ 'download', '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]),
     getAction([ 'status' ]),
-    loadHosts()
+    loadHosts(),
+    getAction([ 'today-clients' ])
   ]).then(function(v) {
     H.periods = (v[0] && Array.isArray(v[0].periods)) ? v[0].periods : [];
     H.baseline = v[1];
@@ -577,8 +584,18 @@ function loadAll() {
     H.data = (v[4] && Array.isArray(v[4].columns)) ? v[4] : { columns: [], data: [] };
     computeRatios(H.data);
     H.running = v[5] ? !!v[5].running : true;
+    if (L.isObject(v[7]) && L.isObject(v[7].clients))
+      H.todayClients = v[7];
     if (H.period !== 'today' && !isRangePeriod(H.period) && H.periods.indexOf(H.period) < 0)
       H.period = 'today';
+  });
+}
+
+/* 今日各主机明细（客户端弹窗「今日」列用） */
+function loadTodayClients() {
+  return getAction([ 'today-clients' ]).then(function(res) {
+    if (L.isObject(res) && L.isObject(res.clients))
+      H.todayClients = res;
   });
 }
 
@@ -638,6 +655,24 @@ function computeModel() {
     baseConns = bl.conns || {};
     base4 = bl.base4 || {};
     base6 = bl.base6 || {};
+  }
+
+  /* 今日各主机明细：今日总流量 / IPv4 / IPv6 / 上行 / 下行（不随所选周期变化） */
+  const todayMap = {};
+  let hasTodayMap = false;
+  if (L.isObject(H.todayClients) && H.todayClients.date === today && L.isObject(H.todayClients.clients)) {
+    hasTodayMap = true;
+    for (const mac in H.todayClients.clients) {
+      const x = H.todayClients.clients[mac];
+      if (!x) continue;
+      todayMap[String(mac).toUpperCase()] = {
+        t: Number(x.t) || 0,
+        v4: Number(x.v4) || 0,
+        v6: Number(x.v6) || 0,
+        rx: Number(x.rx) || 0,
+        tx: Number(x.tx) || 0
+      };
+    }
   }
 
   function scaled(raw, b) {
@@ -854,6 +889,11 @@ function computeModel() {
         tx: 0,
         v4: 0,
         v6: 0,
+        tTotal: 0,
+        tV4: 0,
+        tV6: 0,
+        tTx: 0,
+        tRx: 0,
         conns: 0,
         lastSeen: 0,
         online: false
@@ -873,10 +913,49 @@ function computeModel() {
     c.v4 += m.v4T;
     c.v6 += m.v6T;
     c.conns += m.connsT;
+    const tm = todayMap[mac];
+    if (tm) {
+      c.tTotal += tm.t;
+      c.tV4 += tm.v4;
+      c.tV6 += tm.v6;
+      c.tTx += tm.tx;
+      c.tRx += tm.rx;
+    }
     if (ts > c.lastSeen)
       c.lastSeen = ts;
     if (ts > 0 && ts >= updated - ONLINE_WINDOW)
       c.online = true;
+  }
+
+  /* 仅今日有流量、当前周期无记录的同 IP 主机：今日明细并入同一客户端 */
+  if (hasTodayMap) {
+    const byIp = {};
+    for (const c of clients) if (c.ip) byIp[c.ip] = c;
+    for (const mac in todayMap) {
+      const tm = todayMap[mac];
+      const hi = hostInfo(mac, H.ipMap[mac] || '');
+      const ip = hi.ip || H.ipMap[mac] || '';
+      const c = ip ? byIp[ip] : null;
+      if (!c) continue;
+      if (c.macs.indexOf(mac) >= 0) continue;
+      c.macs.push(mac);
+      c.tTotal += tm.t;
+      c.tV4 += tm.v4;
+      c.tV6 += tm.v6;
+      c.tTx += tm.tx;
+      c.tRx += tm.rx;
+    }
+  }
+
+  /* 今日周期下若未取到今日明细接口，直接用当前周期数据兜底 */
+  if (!hasTodayMap && isToday) {
+    for (const c of clients) {
+      c.tTotal = c.total;
+      c.tV4 = c.v4;
+      c.tV6 = c.v6;
+      c.tTx = c.tx;
+      c.tRx = c.rx;
+    }
   }
 
   const clientList = clients.filter(function(c) { return c.total > 0; })
@@ -1196,10 +1275,15 @@ function clientModalRows(list, m) {
         '<div class="nd-rsub">' + esc(it.name || '未知设备') + '</div>' +
       '</div>' +
       '<span class="nd-mcell">' + fmtBytes(it.total) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tTotal || 0) + '</span>' +
       '<span class="nd-mcell">' + fmtBytes(it.v4 || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tV4 || 0) + '</span>' +
       '<span class="nd-mcell">' + fmtBytes(it.v6 || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tV6 || 0) + '</span>' +
       '<span class="nd-mcell">' + fmtBytes(it.tx || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tTx || 0) + '</span>' +
       '<span class="nd-mcell">' + fmtBytes(it.rx || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tRx || 0) + '</span>' +
       '<div class="nd-tip">' + clientTip(it, m) + '</div>' +
     '</div>';
   }
@@ -1429,7 +1513,7 @@ function openMoreModal(card) {
     total = list.length;
     rows = clientModalRows(list.slice(0, MAX_ROWS), m);
     headHtml = '<div class="nd-rank-head nd-modal-head nd-mhead-grid">' +
-      [ '客户端', '流量', 'IPv4流量', 'IPv6流量', '上行流量', '下行流量' ].map(function(h) {
+      [ '客户端', '流量', '今日流量', 'IPv4流量', '今日IPv4流量', 'IPv6流量', '今日IPv6流量', '上行流量', '今日上行流量', '下行流量', '今日下行流量' ].map(function(h) {
         return '<span>' + esc(h) + '</span>';
       }).join('') + '</div>';
   } else if (card === 'proto') {
@@ -1454,9 +1538,12 @@ function openMoreModal(card) {
     headHtml = '<div class="nd-rank-head nd-modal-head"><span>' + esc(meta.head[0]) + '</span><span>' + esc(meta.head[1]) + '</span></div>';
 
   const wrap = E('div', { 'class': 'nd-page nd-modal-page' + (card === 'clients' ? ' nd-modal-clients' : '') });
-  wrap.innerHTML =
-    headHtml +
-    '<div class="nd-modal-list">' + (rows || '<div class="nd-empty">暂无数据</div>') + '</div>';
+  const bodyHtml = rows || '<div class="nd-empty">暂无数据</div>';
+  /* 客户端弹窗列较多：表头与行放入同一个滚动容器（表头吸顶、窄屏可横向滚动） */
+  if (card === 'clients')
+    wrap.innerHTML = '<div class="nd-modal-list nd-modal-list-wide">' + headHtml + bodyHtml + '</div>';
+  else
+    wrap.innerHTML = headHtml + '<div class="nd-modal-list">' + bodyHtml + '</div>';
 
   ui.showModal(meta.title + '（共 ' + total + ' 项）', [
     wrap,
@@ -1685,7 +1772,7 @@ function selectPeriod(p) {
   /* 多日区间使用 daily-history 聚合，无需重新请求下载明细；顺便刷新 daily-history（今日按小时快照） */
   if (isRangePeriod(p)) {
     setLoading(true);
-    loadDaily().then(function() {
+    Promise.all([ loadDaily(), loadTodayClients() ]).then(function() {
       setLoading(false);
       renderPage();
     }).catch(function() {
@@ -1698,8 +1785,9 @@ function selectPeriod(p) {
   loadPeriodData(p).then(function() {
     if (p === 'today') {
       computeRatios(H.data);
-      return loadDaily();
+      return Promise.all([ loadDaily(), loadTodayClients() ]);
     }
+    return loadTodayClients();
   }).then(function() {
     setLoading(false);
     renderPage();

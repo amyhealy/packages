@@ -24,6 +24,9 @@
 				"/usr/libexec/nlbwmon-action today-baseline": [
 					"exec"
 				],
+				"/usr/libexec/nlbwmon-action today-clients": [
+					"exec"
+				],
 				"/usr/libexec/nlbwmon-action last-seen": [
 					"exec"
 				],

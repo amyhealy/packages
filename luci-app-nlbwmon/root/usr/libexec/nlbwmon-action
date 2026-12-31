@@ -122,6 +122,10 @@ case "$1" in
 		exec /usr/libexec/nlbwmon-today history
 	;;
 
+	today-clients)
+		exec /usr/libexec/nlbwmon-today clients
+	;;
+
 	status)
 		if /etc/init.d/nlbwmon running 2>/dev/null; then
 			printf '{ "running": true }\n'
@@ -177,7 +181,7 @@ case "$1" in
 	;;
 
 	*)
-		echo "Usage: $0 {commit|download|periods|restore|today-baseline|last-seen|daily-history|reset-all|status|start|stop}" >&2
+		echo "Usage: $0 {commit|download|periods|restore|today-baseline|today-clients|last-seen|daily-history|reset-all|status|start|stop}" >&2
 		exit 1
 	;;
 esac
