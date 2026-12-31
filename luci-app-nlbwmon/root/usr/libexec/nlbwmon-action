@@ -161,7 +161,7 @@ case "$1" in
 		rm -f "$statedir"/today-baseline.json "$statedir"/daily-history.tsv \
 			"$statedir"/hourly-*.tsv \
 			"$statedir"/access-*.macs "$statedir"/before-reset-*.json \
-			"$statedir"/last-seen.dat 2>/dev/null
+			"$statedir"/last-seen.dat "$statedir"/lastseen-peak.dat 2>/dev/null
 		rm -rf /tmp/nlbwmon-lastseen 2>/dev/null
 		rm -f /tmp/nlbw-access.* /tmp/nlbwmon-base.* /tmp/nlbwmon-cbase.* \
 			/tmp/nlbwmon-base4.* /tmp/nlbwmon-base6.* /tmp/nlbwmon-allow.* 2>/dev/null

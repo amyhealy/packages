@@ -29,8 +29,9 @@
 # 用法：
 #   nlbwmon-lastseen refresh  立即采样一次再输出；前端打开/刷新页面时调用
 #                             （由 /usr/libexec/nlbwmon-action last-seen 转发）
-#   nlbwmon-lastseen show     输出 {"updated":<epoch>,"onlineAt":<epoch>,"online":["MAC"...],"hosts":{"MAC":<epoch>}}
-#                             online 为最近一次采样判定为在线的主机名单，onlineAt 为该次采样时刻
+#   nlbwmon-lastseen show     输出 {"updated":<epoch>,"onlineAt":<epoch>,"peak":<n>,"peakAt":<epoch>,"online":["MAC"...],"hosts":{"MAC":<epoch>}}
+#                             online 为最近一次采样判定为在线的主机名单，onlineAt 为该次采样时刻；
+#                             peak / peakAt 为历史同时在线客户端数的峰值与达到该峰值的时刻（持久化在 /etc/nlbwmon/lastseen-peak.dat）
 #   nlbwmon-lastseen collect  只执行一次采样（开机初始化/调试用）
 #   nlbwmon-lastseen daemon   常驻循环采样（默认 30 秒一次，由 init 脚本 procd 托管）
 #   nlbwmon-lastseen save     立即把当前状态强制写入持久化备份
@@ -38,6 +39,7 @@
 TMPDIR="/tmp/nlbwmon-lastseen"
 STATEDIR="/etc/nlbwmon"
 STATE="$TMPDIR/last-seen.dat"
+PEAK="$TMPDIR/peak.dat"
 PREV="$TMPDIR/counters.prev"
 KEEP=31536000	# 365 天没再出现的 MAC 从记录里清掉
 INTERVAL=30	# daemon 采样间隔（秒）
@@ -91,10 +93,41 @@ save_state() {
 	return 1
 }
 
+peak_path() {
+	mkdir -p "$STATEDIR" 2>/dev/null || return 1
+	printf '%s/lastseen-peak.dat' "$STATEDIR"
+}
+
+load_peak() {
+	[ -s "$PEAK" ] && return 0
+	_pfile="$(peak_path)" || return 0
+	[ -n "$_pfile" ] && [ -s "$_pfile" ] || return 0
+	mkdir -p "$TMPDIR" 2>/dev/null
+	cp -f "$_pfile" "$PEAK.tmp.$$" 2>/dev/null && mv -f "$PEAK.tmp.$$" "$PEAK"
+}
+
+# 记录历史同时在线客户端数峰值：仅在当前在线数超过已有峰值（或首次记录）时更新并立即持久化
+update_peak() {
+	_c="$1"; _at="$2"
+	case "$_c" in ''|*[!0-9]*) return 0 ;; esac
+	_cur=0
+	[ -s "$PEAK" ] && _cur="$(awk 'NR == 1 { print $1 + 0; exit }' "$PEAK" 2>/dev/null)"
+	case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
+	[ "$_c" -gt "$_cur" ] || [ ! -s "$PEAK" ] || return 0
+	printf '%s %s\n' "$_c" "$_at" > "$PEAK.tmp.$$" && mv -f "$PEAK.tmp.$$" "$PEAK"
+	_pfile="$(peak_path)" && [ -n "$_pfile" ] || return 0
+	if cp -f "$PEAK" "$_pfile.tmp.$$" 2>/dev/null && mv -f "$_pfile.tmp.$$" "$_pfile"; then
+		return 0
+	fi
+	rm -f "$_pfile.tmp.$$" 2>/dev/null
+	return 0
+}
+
 collect() {
 	now="$(date +%s)"
 	mkdir -p "$TMPDIR" || return 1
 	load_state
+	load_peak
 	act="$TMPDIR/active.$$"
 	: > "$act"
 
@@ -188,15 +221,20 @@ collect() {
 
 	# 记录本次采样判定为在线的主机名单（仅真实在线探测：Wi-Fi 关联 / REACHABLE 邻居 / ping 通，
 	# 不含下面的流量增长判断，避免 nlbwmon 批量提交计数时把离线主机误标在线），供页面显示 在线/离线
+	olist="$TMPDIR/online.list.$$"
+	awk '{
+		mac = toupper($1);
+		gsub(/^[ \t]+|[ \t]+$/, "", mac);
+		if (length(mac) == 17) print mac;
+	}' "$act" | sort -u > "$olist"
 	{
 		printf '# %s\n' "$now"
-		awk '{
-			mac = toupper($1);
-			gsub(/^[ \t]+|[ \t]+$/, "", mac);
-			if (length(mac) == 17) print mac;
-		}' "$act" | sort -u
+		cat "$olist"
 	} > "$TMPDIR/online.tmp.$$" && mv -f "$TMPDIR/online.tmp.$$" "$TMPDIR/online.dat"
 	rm -f "$TMPDIR/online.tmp.$$"
+	_on="$(awk 'END { print NR + 0 }' "$olist")"
+	rm -f "$olist"
+	update_peak "$_on" "$now"
 
 	# 3) nlbwmon 计数变化：与上一次采样比较（仅 10 分钟内的快照有效）
 	#    只认主机发出方向 tx_bytes 的增长
@@ -282,6 +320,7 @@ collect() {
 show() {
 	mkdir -p "$TMPDIR" 2>/dev/null
 	load_state
+	load_peak
 	now="$(date +%s)"
 	online_ts=0
 	online_json=""
@@ -295,11 +334,21 @@ show() {
 			}' "$TMPDIR/online.dat" 2>/dev/null)"
 	fi
 	case "$online_ts" in ''|*[!0-9]*) online_ts=0 ;; esac
+	peak=0
+	peak_at=0
+	if [ -s "$PEAK" ]; then
+		_pk="$(awk 'NR == 1 { printf "%d %d", $1 + 0, $2 + 0; exit }' "$PEAK" 2>/dev/null)"
+		set -- $_pk
+		peak="${1:-0}"
+		peak_at="${2:-0}"
+	fi
+	case "$peak" in ''|*[!0-9]*) peak=0 ;; esac
+	case "$peak_at" in ''|*[!0-9]*) peak_at=0 ;; esac
 	hosts_json=""
 	if [ -s "$STATE" ]; then
 		hosts_json="$(awk 'NF == 2 { printf "%s\"%s\":%d", (n++ ? "," : ""), toupper($1), $2 + 0; }' "$STATE" 2>/dev/null)"
 	fi
-	printf '{"updated":%d,"onlineAt":%d,"online":[%s],"hosts":{%s}}\n' "$now" "$online_ts" "$online_json" "$hosts_json"
+	printf '{"updated":%d,"onlineAt":%d,"peak":%d,"peakAt":%d,"online":[%s],"hosts":{%s}}\n' "$now" "$online_ts" "$peak" "$peak_at" "$online_json" "$hosts_json"
 }
 
 # 互斥锁：多个页面同时打开/刷新时避免并发采样互相覆盖计数快照

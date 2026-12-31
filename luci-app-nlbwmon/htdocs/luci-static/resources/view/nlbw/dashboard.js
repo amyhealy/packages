@@ -8,7 +8,7 @@
 /* nlbwmon 首页仪表盘（AdGuard Home 风格）
  * 数据来源：
  *   /usr/libexec/nlbwmon-action {periods|today-baseline|today-clients|last-seen|daily-history|download|status|start|stop|reset-all}
- * 页面包含：6 张指标卡（今日/周期总流量、IPv4、IPv6、下载、上传、在线主机）、
+ * 页面包含：6 张指标卡（今日/周期总流量、IPv4、IPv6、下载、上传、在线客户端）、
  * 总流量、客户端排行、应用层协议排行、连接数排行、最近活跃客户端、客户端平均速率。 */
 
 const ACTION = '/usr/libexec/nlbwmon-action';
@@ -198,6 +198,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-kpi-num { font-size: 28px; line-height: 1.4; font-weight: 400; color: var(--nd-text); letter-spacing: 0; white-space: nowrap; }
 .nd-kpi-num small { font-size: 16px; font-weight: 400; color: var(--nd-sub); margin-left: 3px; letter-spacing: 0; }
 .nd-kpi-pct { font-size: 16px; font-weight: 400; margin-top: 4px; white-space: nowrap; }
+.nd-kpi-note { font-size: 13px; font-weight: 400; line-height: 20px; margin-top: 4px; color: var(--nd-sub); white-space: nowrap; }
 .nd-spark-wrap { position: relative; margin-top: auto; height: 36px; }
 .nd-spark { width: 100%; height: 100%; display: block; overflow: visible; }
 .nd-spark-dot {
@@ -970,6 +971,9 @@ function computeModel(period) {
     }
   }
   const hostCount = Object.keys(seenMacs).length;
+  /* 历史同时在线客户端数峰值（由 last-seen 后端记录并持久化），至少不小于当前在线数 */
+  const peakRaw = (L.isObject(H.lastSeen) && Number(H.lastSeen.peak)) ? Number(H.lastSeen.peak) : 0;
+  const peakOnline = peakRaw > online ? peakRaw : online;
 
   /* 周期时长 */
   let periodStart;
@@ -1294,6 +1298,7 @@ function computeModel(period) {
       v6: v6,
       conns: conns,
       online: online,
+      peakOnline: peakOnline,
       hostCount: hostCount
     },
     clientList: clientList,
@@ -1589,8 +1594,8 @@ function renderKpis(m) {
       pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
     { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
       pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
-    { key: 'hosts', label: '在线主机', num: String(s.online), unit: '台',
-      pct: '', pctCls: '', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
+    { key: 'hosts', label: '在线客户端', num: String(s.online), unit: '台',
+      pct: '', pctCls: '', note: '最多 ' + s.peakOnline + ' 台', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
   let html = '<section class="nd-kpis">';
   for (const it of items) {
@@ -1599,6 +1604,7 @@ function renderKpis(m) {
         '<div class="nd-kpi-top">' +
           '<span class="nd-kpi-num">' + esc(it.num) + '<small>' + esc(it.unit) + '</small></span>' +
           (it.pct ? '<span class="nd-kpi-pct ' + it.pctCls + '">' + esc(it.pct) + '</span>' : '') +
+          (it.note ? '<span class="nd-kpi-note">' + esc(it.note) + '</span>' : '') +
         '</div>' +
         sparkSvg(it.vals, it.color, 'nd-g-' + it.key, it.key) +
         '<div class="nd-spark-tip"><span class="nd-st-date"></span><span class="nd-st-val"></span></div>' +
