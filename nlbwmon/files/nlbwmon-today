@@ -18,11 +18,17 @@
 # 每日流量的结算时机：
 #   - 每天 23:59 由 daemon 预先结算当天，跨月时 1 日零点计数清零也不会丢数据；
 #   - 万一 23:59 没采到（重启等），次日跨天且非月初时用旧基线补算前一天。
+# 另维护按小时快照文件（供首页「今日」折线图按小时展示）：
+#   hourly-<日期>.tsv     每小时首个采样时记录的当日累计：小时、总字节、联网主机数、
+#                         IPv4 字节、IPv6 字节、下载字节、上传字节（白名单口径，与当日总量一致）；
+#                         首页用相邻小时快照相减得到每小时增量；只保留最近几天。
 # 用法：
-#   nlbwmon-today daemon   常驻，每分钟检查（由 /etc/init.d/nlbwmon-today 拉起）
+#   nlbwmon-today daemon   常驻，每 5 秒检查（由 /etc/init.d/nlbwmon-today 拉起）
 #   nlbwmon-today show     输出当天基线 JSON（页面读取，尚未生成时立即补建）
-#   nlbwmon-today history  输出每日历史 JSON（含今天尚未结算的实时数据，作为最后一根柱）
+#   nlbwmon-today history  输出每日历史 JSON（含今天尚未结算的实时数据，作为最后一根柱，
+#                          以及今日按小时累计快照 hours）
 #   nlbwmon-today record   手动补算并记录某一天（默认昨天），调试用
+#   nlbwmon-today hour     立即记录当前小时的今日累计快照，调试用
 
 STATEDIR="/etc/nlbwmon"
 FILE="$STATEDIR/today-baseline.json"
@@ -500,6 +506,147 @@ calc_day() {
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$day" "$total" "$hosts" "$topmac" "$name" "$ctotal" "$pairs" "$protos" "$wlist"
 }
 
+hour_file() {
+	printf '%s/hourly-%s.tsv' "$STATEDIR" "$1"
+}
+
+hour_has() {
+	[ -f "$1" ] || return 1
+	awk -F '\t' -v h="$2" '$1 == h { found = 1; exit } END { exit !found }' "$1" 2>/dev/null
+}
+
+# 计算当前小时的今日累计快照（白名单口径，与 calc_day 的当日总量一致）：
+#   输出一行 TSV「总字节<TAB>主机数<TAB>IPv4字节<TAB>IPv6字节<TAB>下载字节<TAB>上传字节」
+#   daemon 每小时首个采样调用并追加到 hourly-<日期>.tsv（首列为小时 HH），
+#   首页「今日」曲线用相邻小时快照相减得到每小时增量。
+calc_hour() {
+	local day="$1" csv btmp b4tmp b6tmp afile scope filter_on line has46
+	[ -n "$day" ] || return 1
+
+	csv="$(/usr/sbin/nlbw -c csv -s, -g mac,family 2>/dev/null)" || return 1
+	[ -n "$csv" ] || return 1
+
+	afile="/tmp/nlbwmon-hallow.$$"
+	scope="$(lease_scope_macs)" || scope="0"
+	filter_on="$(printf '%s\n' "$scope" | head -n 1)"
+	[ "$filter_on" = "1" ] || filter_on=0
+	printf '%s\n' "$scope" | sed '1d' > "$afile"
+
+	btmp="/tmp/nlbwmon-hbase.$$"
+	b4tmp="/tmp/nlbwmon-hbase4.$$"
+	b6tmp="/tmp/nlbwmon-hbase6.$$"
+	: > "$btmp"
+	: > "$b4tmp"
+	: > "$b6tmp"
+	has46=0
+	case "$day" in
+		*-01)
+			# 每月 1 日统计周期清零，当前累计本身就是当日累计
+		;;
+		*)
+			if [ "$(file_date)" = "$day" ]; then
+				sed -n 's/.*"base":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+					tr ',' '\n' |
+					sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' > "$btmp"
+				if grep -q '"base4"' "$FILE" 2>/dev/null && grep -q '"base6"' "$FILE" 2>/dev/null; then
+					has46=1
+					sed -n 's/.*"base4":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+						tr ',' '\n' |
+						sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' > "$b4tmp"
+					sed -n 's/.*"base6":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+						tr ',' '\n' |
+						sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' > "$b6tmp"
+				fi
+			fi
+		;;
+	esac
+
+	line="$(printf '%s\n' "$csv" | awk -F, -v bfile="$btmp" -v b4file="$b4tmp" -v b6file="$b6tmp" -v has46="$has46" -v filter_on="$filter_on" -v afile="$afile" '
+		BEGIN {
+			if (filter_on == 1) {
+				while ((getline l < afile) > 0) {
+					l = toupper(l); gsub(/[ \t\r]/, "", l); if (l != "") allow[l] = 1
+				}
+				close(afile);
+			}
+			while ((getline l < bfile) > 0) {
+				split(l, kv, " ");
+				if (kv[1] != "") base[toupper(kv[1])] = kv[2] + 0;
+			}
+			close(bfile);
+			while ((getline l < b4file) > 0) {
+				split(l, kv, " ");
+				if (kv[1] != "") base4[toupper(kv[1])] = kv[2] + 0;
+			}
+			close(b4file);
+			while ((getline l < b6file) > 0) {
+				split(l, kv, " ");
+				if (kv[1] != "") base6[toupper(kv[1])] = kv[2] + 0;
+			}
+			close(b6file);
+		}
+		NR == 1 {
+			for (i = 1; i <= NF; i++) {
+				name = $i; gsub(/"/, "", name);
+				col[name] = i;
+			}
+			ok = (col["mac"] && col["rx_bytes"] && col["tx_bytes"]);
+			next;
+		}
+		ok {
+			mac = $col["mac"]; gsub(/"/, "", mac); mac = toupper(mac);
+			if (mac == "" || mac == "00:00:00:00:00:00") next;
+			if (filter_on == 1 && !(mac in allow)) next;
+			rx = $col["rx_bytes"]; gsub(/"/, "", rx); rx += 0;
+			tx = $col["tx_bytes"]; gsub(/"/, "", tx); tx += 0;
+			cur[mac] += rx + tx;
+			crx[mac] += rx;
+			ctx[mac] += tx;
+			fam = (col["family"] ? ($col["family"] + 0) : 4);
+			if (fam == 6) cur6[mac] += rx + tx; else cur4[mac] += rx + tx;
+		}
+		END {
+			if (!ok) exit 1;
+			total = 0; hosts = 0; v4s = 0; v6s = 0; rxs = 0; txs = 0;
+			for (mac in cur) {
+				v = cur[mac] - (base[mac] + 0);
+				if (v < 0) v = 0;
+				f = cur[mac] > 0 ? v / cur[mac] : 0;
+				if (has46 == 1) {
+					a = cur4[mac] - (base4[mac] + 0); if (a < 0) a = 0;
+					c = cur6[mac] - (base6[mac] + 0); if (c < 0) c = 0;
+				} else {
+					# 基线缺 IPv4/IPv6 拆分时按当前累计占比分摊
+					a = cur4[mac] * f;
+					c = cur6[mac] * f;
+				}
+				total += v; v4s += a; v6s += c;
+				rxs += crx[mac] * f; txs += ctx[mac] * f;
+				if (v > 0) hosts++;
+			}
+			printf "%.0f\t%.0f\t%.0f\t%.0f\t%.0f\t%.0f\n", total, hosts, v4s, v6s, rxs, txs;
+		}
+	')" || { rm -f "$btmp" "$b4tmp" "$b6tmp" "$afile"; return 1; }
+	rm -f "$btmp" "$b4tmp" "$b6tmp" "$afile"
+	[ -n "$line" ] || return 1
+	printf '%s\n' "$line"
+}
+
+# 记录某天某小时的今日累计快照（同一天同一小时只记一次）
+record_hour() {
+	local day="$1" hh="$2" f line
+	[ -n "$day" ] && [ -n "$hh" ] || return 1
+	f="$(hour_file "$day")"
+	mkdir -p "$STATEDIR" 2>/dev/null
+	hour_has "$f" "$hh" && return 0
+	line="$(calc_hour "$day")" || return 1
+	[ -n "$line" ] || return 1
+	printf '%s\t%s\n' "$hh" "$line" >> "$f" || return 1
+	# 只保留最近几天的按小时文件
+	find "$STATEDIR" -maxdepth 1 -name 'hourly-*.tsv' -mtime +1 -exec rm -f {} \; 2>/dev/null
+	return 0
+}
+
 snapshot() {
 	local day="$1" cur csv tmp
 	mkdir -p "$STATEDIR" 2>/dev/null
@@ -754,7 +901,7 @@ show() {
 }
 
 history() {
-	local today rows row
+	local today rows row daysjson hours hfile
 	ensure_baseline
 	today="$(date +%Y-%m-%d)"
 
@@ -773,8 +920,8 @@ history() {
 	fi
 
 	# 把当天实时记录也计入 180 天上限。
-	printf '%s\n' "$rows" | tail -n "$KEEP" | awk -F '\t' '
-		BEGIN { printf "{\"days\":[" }
+	daysjson="$(printf '%s\n' "$rows" | tail -n "$KEEP" | awk -F '\t' '
+		BEGIN { printf "[" }
 		NF >= 4 {
 			conns = ""; pairs = "";
 			if (NF >= 6) {
@@ -861,8 +1008,19 @@ history() {
 			}
 			printf "%s{\"date\":\"%s\",\"bytes\":%.0f,\"hosts\":%.0f%s,\"mac\":\"%s\",\"name\":\"%s\"%s%s%s}", (n++ ? "," : ""), $1, $2, hosts, cfield, mac, name, bfield, pfield, wfield;
 		}
-		END { printf "]}\n" }
-	'
+		END { printf "]" }
+	')"
+
+	# 今日按小时累计快照（首页「今日」曲线用）
+	hours=""
+	hfile="$(hour_file "$today")"
+	if [ -f "$hfile" ]; then
+		hours="$(awk -F '\t' 'NF >= 7 {
+			printf "%s{\"h\":%d,\"bytes\":%.0f,\"hosts\":%.0f,\"v4\":%.0f,\"v6\":%.0f,\"rx\":%.0f,\"tx\":%.0f}", (n++ ? "," : ""), $1 + 0, $2 + 0, $3 + 0, $4 + 0, $5 + 0, $6 + 0, $7 + 0
+		}' "$hfile" 2>/dev/null)"
+	fi
+
+	printf '{"days":%s,"hours":[%s]}\n' "$daysjson" "$hours"
 }
 
 # 同日清库后，零基线必须持续到次日，否则新累计超过旧值时会再次被扣减。
@@ -903,12 +1061,13 @@ zero_after_reset() {
 	[ "$(date +%F)" = "$day" ] && [ "$(file_date)" = "$day" ] || return 1
 	hist_has "$day" && return 1
 	cp -p "$FILE" "$STATEDIR/before-reset-$day-$$.json" || return 1
+	rm -f "$(hour_file "$day")" 2>/dev/null
 	printf '{"date":"%s","base":{},"conns":{},"base4":{},"base6":{},"l7base":{},"l7conns":{},"l7mbase":{},"l7mconns":{},"reset":true}\n' "$day" > "$tmp" &&
 		mv -f "$tmp" "$FILE" && logger -t nlbwmon-today "Counter reset confirmed for $day; using zero baseline"
 }
 
 daemon() {
-	local day hm stamp prev candidate
+	local day hm stamp prev candidate hour hday
 	mkdir -p "$STATEDIR" || return 1
 	while true; do
 		stamp="$(date +%Y-%m-%d_%H%M)"
@@ -928,6 +1087,12 @@ daemon() {
 			prev="$stamp"
 		fi
 		sample_access "$day"
+		# 每小时首个采样记录一次今日累计快照（供首页「今日」曲线按小时展示）
+		if [ "$day" != "$hday" ] || [ "${hm%??}" != "$hour" ]; then
+			hour="${hm%??}"
+			hday="$day"
+			record_hour "$day" "$hour" || true
+		fi
 		# 23:59 预先结算当天，跨月时 1 日零点数据库清零也不会把最后一天漏掉
 		if [ "$hm" = "2359" ] && ! hist_has "$day"; then
 			record_day "$day" || true
@@ -951,8 +1116,11 @@ case "$1" in
 	record)
 		record_day "${2:-$(date -d "@$(( $(date +%s) - 86400 ))" +%Y-%m-%d)}" || exit 1
 	;;
+	hour)
+		record_hour "$(date +%Y-%m-%d)" "$(date +%H)" || exit 1
+	;;
 	*)
-		echo "Usage: $0 {daemon|show|history|record [YYYY-MM-DD]}" >&2
+		echo "Usage: $0 {daemon|show|history|record [YYYY-MM-DD]|hour}" >&2
 		exit 1
 	;;
 esac

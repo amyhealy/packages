@@ -90,26 +90,18 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-page.nd-loading { opacity: .55; pointer-events: none; transition: opacity .15s; }
 
 /* 页头 */
-.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 12px; flex-wrap: wrap; }
-.nd-head-left { display: flex; align-items: center; gap: 14px; position: relative; }
+.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+.nd-head-left { display: flex; align-items: center; gap: 10px; position: relative; }
+.nd-head-right { display: flex; align-items: center; gap: 16px; }
 .nd-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: 0; color: var(--nd-text); line-height: 40px; }
-.nd-switch {
-  width: 34px; height: 18px; border-radius: 9px; border: 0; padding: 0; background: #c5cad1;
-  position: relative; display: inline-block; flex: none; cursor: pointer; transition: background .15s;
-}
-.nd-switch.on { background: var(--nd-green); }
-.nd-switch > i {
-  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
-  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s;
-}
-.nd-switch.on > i { left: 18px; }
+.nd-menu-wrap { position: relative; display: inline-flex; align-items: center; }
 .nd-dots {
   display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
   background: none; border: 0; padding: 0; color: var(--nd-sub); cursor: pointer; border-radius: 6px;
 }
 .nd-dots:hover { background: var(--nd-row-hover); }
 .nd-menu {
-  position: absolute; top: 34px; left: 96px; z-index: 100; min-width: 150px;
+  position: absolute; top: 32px; left: 0; z-index: 100; min-width: 150px;
   background: var(--nd-menu-bg); border: 1px solid var(--nd-border); border-radius: 8px;
   box-shadow: var(--nd-menu-shadow); padding: 6px; display: flex; flex-direction: column; gap: 2px;
 }
@@ -121,7 +113,6 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 }
 .nd-menu-item:hover { background: var(--nd-row-hover); }
 .nd-menu-item.nd-danger { color: #d14f2e; }
-.nd-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 0 16px; }
 .nd-linkbtn {
   display: inline-flex; align-items: center; gap: 8px; background: none; border: 0;
   padding: 6px 4px; font-family: inherit; font-size: 16px; color: var(--nd-text); cursor: pointer;
@@ -263,7 +254,6 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 /* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
 #nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 32px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 40px !important; height: auto !important; letter-spacing: 0 !important; font-family: inherit !important; }
 #nd-root .nd-title::before, #nd-root .nd-title::after { content: none !important; }
-#nd-root .nd-switch { width: 34px !important; min-width: 0 !important; max-width: 34px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 9px !important; box-shadow: none !important; }
 #nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
 #nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
 #nd-root .nd-dd-btn { background: var(--nd-pill-bg) !important; border: 0 !important; box-shadow: none !important; height: 34px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 10px 0 12px !important; font-size: 15px !important; line-height: 1 !important; }
@@ -279,7 +269,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 #nd-root .nd-sort-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: 36px !important; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 14px !important; }
 #nd-root .nd-sort-item:hover { background: var(--nd-row-hover) !important; }
 #nd-root .nd-sort-item.on { background: var(--nd-item-on) !important; }
-#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 6px !important; }
+#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 18px !important; }
 #nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
 
 @media (max-width: 1100px) {
@@ -557,6 +547,14 @@ function loadPeriodData(period) {
   });
 }
 
+/* 每日历史 + 今日按小时快照（折线图与多日区间聚合用） */
+function loadDaily() {
+  return getAction([ 'daily-history' ]).then(function(res) {
+    if (res && Array.isArray(res.days))
+      H.daily = res;
+  });
+}
+
 /* ---------- 数据计算 ---------- */
 
 function computeModel() {
@@ -815,30 +813,122 @@ function computeModel() {
   }
   activeList.sort(function(a, b) { return (b.lastSeen || 0) - (a.lastSeen || 0); });
 
-  /* 迷你折线：daily-history 最近 30 天 */
-  const days = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days.slice(-30) : [];
-  const spark = { total: [], v4: [], v6: [], down: [], up: [], hosts: [] };
+  /* 迷你折线：与所选周期联动，按「具体日期/小时」取数
+   * - 今日：daily-history.hours（nlbwmon-today 每小时记录的今日累计快照），相邻相减得每小时增量
+   * - 最近 N 天：按日期逐日取 daily-history，无数据的日期补 0
+   * - 历史周期（月）：该月逐日取 daily-history，无数据的日期补 0 */
+  const spark = { total: [], v4: [], v6: [], down: [], up: [], hosts: [], labels: [] };
   const downRatio = totalToday > 0 ? down / totalToday : 0.9;
-  for (const d of days) {
+  const v4Ratio = totalToday > 0 ? v4 / totalToday : 0.97;
+  const zeroV = { total: 0, v4: 0, v6: 0, down: 0, up: 0, hosts: 0 };
+  const dayMap = {};
+  const histDays = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days : [];
+  for (const d of histDays) {
+    if (d && d.date)
+      dayMap[d.date] = d;
+  }
+  const pushSpark = function(v, label) {
+    spark.total.push(v.total);
+    spark.v4.push(v.v4);
+    spark.v6.push(v.v6);
+    spark.down.push(v.down);
+    spark.up.push(v.up);
+    spark.hosts.push(v.hosts);
+    spark.labels.push(label || '');
+  };
+  const dayVals = function(d) {
     const b = Number(d.bytes) || 0;
-    let d4 = 0, d6 = 0, has = false;
+    let d4 = 0, d6 = 0, hasFam = false, hcount = 0;
     if (Array.isArray(d.breakdown)) {
       for (const x of d.breakdown) {
         if (!Array.isArray(x)) continue;
-        if (x.length >= 4 && x[3] !== null && x[3] !== undefined) { d4 += Number(x[3]) || 0; has = true; }
-        if (x.length >= 5 && x[4] !== null && x[4] !== undefined) { d6 += Number(x[4]) || 0; has = true; }
+        if (Number(x[1]) > 0) hcount++;
+        if (x.length >= 4 && x[3] !== null && x[3] !== undefined) { d4 += Number(x[3]) || 0; hasFam = true; }
+        if (x.length >= 5 && x[4] !== null && x[4] !== undefined) { d6 += Number(x[4]) || 0; hasFam = true; }
       }
     }
-    if (!has) {
-      d4 = b * (totalToday > 0 ? v4 / totalToday : 0.97);
-      d6 = b * (totalToday > 0 ? v6 / totalToday : 0.03);
+    if (!hasFam) {
+      d4 = b * v4Ratio;
+      d6 = b * (1 - v4Ratio);
     }
-    spark.total.push(b);
-    spark.v4.push(d4);
-    spark.v6.push(d6);
-    spark.down.push(b * downRatio);
-    spark.up.push(b * (1 - downRatio));
-    spark.hosts.push(Number(d.hosts) || 0);
+    return {
+      total: b, v4: d4, v6: d6,
+      down: b * downRatio, up: b * (1 - downRatio),
+      hosts: Number(d.hosts) || hcount
+    };
+  };
+
+  if (isToday) {
+    const snaps = {};
+    const hours = (L.isObject(H.daily) && Array.isArray(H.daily.hours)) ? H.daily.hours : [];
+    for (const h of hours) {
+      if (h && h.h !== null && h.h !== undefined)
+        snaps[Number(h.h)] = h;
+    }
+    const snapOf = function(h) {
+      const s = snaps[h];
+      if (!s) return null;
+      return {
+        total: Number(s.bytes) || 0,
+        v4: Number(s.v4) || 0,
+        v6: Number(s.v6) || 0,
+        rx: Number(s.rx) || 0,
+        tx: Number(s.tx) || 0,
+        hosts: Number(s.hosts) || 0
+      };
+    };
+    const curHour = new Date().getHours();
+    const live = { total: totalToday, v4: v4, v6: v6, rx: down, tx: up, hosts: clientList.length };
+    let prev = null;
+    for (let h = 0; h <= curHour; h++) {
+      const at = snapOf(h);
+      if (at) prev = at;
+      const end = (h === curHour) ? live : snapOf(h + 1);
+      const label = pad2(h) + ':00';
+      if (!end) {
+        pushSpark(zeroV, label);
+        continue;
+      }
+      if (!prev) {
+        /* 当天首个快照之前的时段没有采样，不把之前累计误记到该小时 */
+        pushSpark(zeroV, label);
+      } else {
+        pushSpark({
+          total: Math.max(0, end.total - prev.total),
+          v4: Math.max(0, end.v4 - prev.v4),
+          v6: Math.max(0, end.v6 - prev.v6),
+          down: Math.max(0, end.rx - prev.rx),
+          up: Math.max(0, end.tx - prev.tx),
+          hosts: end.hosts
+        }, label);
+      }
+      if (h < curHour) prev = end;
+    }
+  } else if (isRange) {
+    const n = RANGE_DAYS[H.period];
+    const d0 = new Date();
+    d0.setHours(0, 0, 0, 0);
+    d0.setDate(d0.getDate() - (n - 1));
+    for (let i = 0; i < n; i++) {
+      const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i);
+      const ds = ymd(dt);
+      const rec = dayMap[ds];
+      pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5));
+    }
+  } else {
+    const parts = String(H.period || '').split('-');
+    const py = Number(parts[0]) || 0, pm = Number(parts[1]) || 0;
+    if (py > 0 && pm > 0) {
+      const nowD = new Date();
+      const lastDay = new Date(py, pm, 0).getDate();
+      const sameMonth = (nowD.getFullYear() === py && nowD.getMonth() + 1 === pm);
+      const endDay = sameMonth ? nowD.getDate() : lastDay;
+      for (let dd = 1; dd <= endDay; dd++) {
+        const ds = py + '-' + pad2(pm) + '-' + pad2(dd);
+        const rec = dayMap[ds];
+        pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5));
+      }
+    }
   }
 
   return {
@@ -1264,24 +1354,25 @@ function renderPage() {
     '<div class="nd-head">' +
       '<div class="nd-head-left">' +
         '<h2 class="nd-title">流量监控</h2>' +
-        '<button type="button" class="nd-switch' + (H.running ? ' on' : '') + '" data-act="toggle" title="' +
-          (H.running ? '点击停用流量统计' : '点击启用流量统计') + '"><i></i></button>' +
-        '<button type="button" class="nd-dots" data-act="menu" title="更多操作">' + ICON_DOTS + '</button>' +
-        '<div class="nd-menu" id="nd-menu" hidden>' +
-          '<button type="button" class="nd-menu-item nd-danger" data-act="reset">清除所有数据</button>' +
-          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/display') + '">详细统计</a>' +
-          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/config') + '">配置</a>' +
-          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/backup') + '">备份</a>' +
-        '</div>' +
+        '<span class="nd-menu-wrap">' +
+          '<button type="button" class="nd-dots" data-act="menu" title="更多操作">' + ICON_DOTS + '</button>' +
+          '<div class="nd-menu" id="nd-menu" hidden>' +
+            '<button type="button" class="nd-menu-item" data-act="toggle">' + (H.running ? '停用流量统计' : '启用流量统计') + '</button>' +
+            '<button type="button" class="nd-menu-item nd-danger" data-act="reset">清除所有数据</button>' +
+            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/display') + '">详细统计</a>' +
+            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/config') + '">配置</a>' +
+            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/backup') + '">备份</a>' +
+          '</div>' +
+        '</span>' +
       '</div>' +
-    '</div>' +
-    '<div class="nd-toolbar">' +
-      '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
-      '<div class="nd-dd" id="nd-dd">' +
-        '<button type="button" class="nd-dd-btn" data-act="dd-toggle" aria-haspopup="listbox" aria-expanded="false">' +
-          '<span>' + esc(periodLabel(H.period)) + '</span>' + ICON_CHEVRON +
-        '</button>' +
-        '<div class="nd-dd-menu" id="nd-dd-menu" role="listbox" hidden>' + ddItems + '</div>' +
+      '<div class="nd-head-right">' +
+        '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
+        '<div class="nd-dd" id="nd-dd">' +
+          '<button type="button" class="nd-dd-btn" data-act="dd-toggle" aria-haspopup="listbox" aria-expanded="false">' +
+            '<span>' + esc(periodLabel(H.period)) + '</span>' + ICON_CHEVRON +
+          '</button>' +
+          '<div class="nd-dd-menu" id="nd-dd-menu" role="listbox" hidden>' + ddItems + '</div>' +
+        '</div>' +
       '</div>' +
     '</div>' +
     renderKpis(m) +
@@ -1324,6 +1415,7 @@ function reloadData() {
 }
 
 function toggleService() {
+  closePopups();
   const wasRunning = H.running;
   const cmd = wasRunning ? 'stop' : 'start';
   const title = wasRunning ? '停用流量统计' : '启用流量统计';
@@ -1412,15 +1504,25 @@ function selectPeriod(p) {
   if (!p || p === H.period)
     return;
   H.period = p;
-  /* 多日区间使用 daily-history 聚合，无需重新请求下载明细 */
+  /* 多日区间使用 daily-history 聚合，无需重新请求下载明细；顺便刷新 daily-history（今日按小时快照） */
   if (isRangePeriod(p)) {
-    renderPage();
+    setLoading(true);
+    loadDaily().then(function() {
+      setLoading(false);
+      renderPage();
+    }).catch(function() {
+      setLoading(false);
+      renderPage();
+    });
     return;
   }
   setLoading(true);
   loadPeriodData(p).then(function() {
-    if (p === 'today')
+    if (p === 'today') {
       computeRatios(H.data);
+      return loadDaily();
+    }
+  }).then(function() {
     setLoading(false);
     renderPage();
   }).catch(function(err) {

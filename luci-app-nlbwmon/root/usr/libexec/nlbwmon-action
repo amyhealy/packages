@@ -155,6 +155,7 @@ case "$1" in
 		rm -f "$dbdir"/*.db "$dbdir"/*.db.gz 2>/dev/null
 		rm -rf "$dbdir"/back/* 2>/dev/null
 		rm -f "$statedir"/today-baseline.json "$statedir"/daily-history.tsv \
+			"$statedir"/hourly-*.tsv \
 			"$statedir"/access-*.macs "$statedir"/before-reset-*.json \
 			"$statedir"/last-seen.dat 2>/dev/null
 		rm -rf /tmp/nlbwmon-lastseen 2>/dev/null
