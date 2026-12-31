@@ -159,6 +159,9 @@ return view.extend({
 			_('Interval at which the temporary in-memory database is committed to the persistent database directory.'));
 		o.value('24h', _('24h - least flash wear at the expense of data loss risk'));
 		o.value('12h', _('12h - compromise between risk of data loss and flash wear'));
+		o.value('6h', _('6h - long-interval commits, greatly reducing flash wear for cold data storage'));
+		o.value('3h', _('3h - further reduce write overhead with a slight increase in data risk'));
+		o.value('1h', _('1h - reduce commit frequency, balancing data safety and flash wear'));
 		o.value('10m', _('10m - frequent commits at the expense of flash wear'));
 		o.value('60s', _('60s - commit minutely, useful for non-flash storage'));
 

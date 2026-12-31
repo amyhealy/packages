@@ -33,7 +33,7 @@ msgstr ""
 msgid "1 - Restart every 1st of month"
 msgstr ""
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:162
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:165
 msgid "10m - frequent commits at the expense of flash wear"
 msgstr ""
 
@@ -41,19 +41,31 @@ msgstr ""
 msgid "12h - compromise between risk of data loss and flash wear"
 msgstr ""
 
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:164
+msgid "1h - reduce commit frequency, balancing data safety and flash wear"
+msgstr ""
+
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:163
+msgid "3h - further reduce write overhead with a slight increase in data risk"
+msgstr ""
+
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:162
+msgid "6h - long-interval commits, greatly reducing flash wear for cold data storage"
+msgstr ""
+
 #: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:160
 msgid "24h - least flash wear at the expense of data loss risk"
 msgstr ""
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:167
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:168
 msgid "30s - refresh twice per minute for reasonably current stats"
 msgstr ""
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:168
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:169
 msgid "5m - rarely refresh to avoid frequently clearing conntrack counters"
 msgstr ""
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:163
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:166
 msgid "60s - commit minutely, useful for non-flash storage"
 msgstr ""
 

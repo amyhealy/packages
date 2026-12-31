@@ -46,7 +46,7 @@ msgstr "-7 - 每月底前一周重新开始"
 msgid "1 - Restart every 1st of month"
 msgstr "1 - 每月的第一天重新开始"
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:162
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:165
 msgid "10m - frequent commits at the expense of flash wear"
 msgstr "10m - 频繁提交，闪存损耗的开销也增大"
 
@@ -54,19 +54,31 @@ msgstr "10m - 频繁提交，闪存损耗的开销也增大"
 msgid "12h - compromise between risk of data loss and flash wear"
 msgstr "12h - 平衡统计数据丢失的风险以及闪存使用寿命"
 
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:164
+msgid "1h - reduce commit frequency, balancing data safety and flash wear"
+msgstr "1h - 减少写入频次，平衡数据安全与闪存损耗"
+
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:163
+msgid "3h - further reduce write overhead with a slight increase in data risk"
+msgstr "3h - 进一步降低写入开销，数据风险小幅上升"
+
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:162
+msgid "6h - long-interval commits, greatly reducing flash wear for cold data storage"
+msgstr "6h - 长间隔写入，大幅降低闪存磨损，适合冷数据存储"
+
 #: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:160
 msgid "24h - least flash wear at the expense of data loss risk"
 msgstr "24h - 以数据丢失风险的代价换取最小的闪存损耗"
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:167
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:168
 msgid "30s - refresh twice per minute for reasonably current stats"
 msgstr "30s - 每分钟刷新二次以获得较准确的当前统计值"
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:168
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:169
 msgid "5m - rarely refresh to avoid frequently clearing conntrack counters"
 msgstr "5m - 较少刷新以避免频繁清除连接跟踪计数器"
 
-#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:163
+#: applications/luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/config.js:166
 msgid "60s - commit minutely, useful for non-flash storage"
 msgstr "60s - 每分钟提交，适用于非闪存类型存储"
 
