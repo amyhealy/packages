@@ -29,9 +29,11 @@
 # 用法：
 #   nlbwmon-lastseen refresh  立即采样一次再输出；前端打开/刷新页面时调用
 #                             （由 /usr/libexec/nlbwmon-action last-seen 转发）
-#   nlbwmon-lastseen show     输出 {"updated":<epoch>,"onlineAt":<epoch>,"peak":<n>,"peakAt":<epoch>,"online":["MAC"...],"hosts":{"MAC":<epoch>}}
+#   nlbwmon-lastseen show     输出 {"updated":<epoch>,"onlineAt":<epoch>,"peak":<n>,"peakAt":<epoch>,"hours":[24 项],"days":{日期:峰值},"online":["MAC"...],"hosts":{"MAC":<epoch>}}
 #                             online 为最近一次采样判定为在线的主机名单，onlineAt 为该次采样时刻；
-#                             peak / peakAt 为历史同时在线客户端数的峰值与达到该峰值的时刻（持久化在 /etc/nlbwmon/lastseen-peak.dat）
+#                             peak / peakAt 为历史同时在线客户端数的峰值与达到该峰值的时刻（持久化在 /etc/nlbwmon/lastseen-peak.dat）；
+#                             hours 为今日 0~23 时每小时最后一次采样得到的真实在线客户端数（当前小时即最新采样值，无采样记录的小时为 null）；
+#                             days 为每日真实在线客户端数峰值（仅含有采样记录的日期）；小时级趋势持久化在 /etc/nlbwmon/online-hours.tsv
 #   nlbwmon-lastseen collect  只执行一次采样（开机初始化/调试用）
 #   nlbwmon-lastseen daemon   常驻循环采样（默认 30 秒一次，由 init 脚本 procd 托管）
 #   nlbwmon-lastseen save     立即把当前状态强制写入持久化备份
@@ -40,6 +42,7 @@ TMPDIR="/tmp/nlbwmon-lastseen"
 STATEDIR="/etc/nlbwmon"
 STATE="$TMPDIR/last-seen.dat"
 PEAK="$TMPDIR/peak.dat"
+TREND="$TMPDIR/online-hours.tsv"
 PREV="$TMPDIR/counters.prev"
 KEEP=31536000	# 365 天没再出现的 MAC 从记录里清掉
 INTERVAL=30	# daemon 采样间隔（秒）
@@ -75,8 +78,6 @@ load_state() {
 
 save_state() {
 	_force="${1:-0}"
-	_pfile="$(persist_path)" || return 0
-	[ -n "$_pfile" ] && [ -s "$STATE" ] || return 0
 	_now="$(date +%s)"
 	_last="$(cat "$TMPDIR/persist.ts" 2>/dev/null || echo 0)"
 	case "$_last" in
@@ -85,11 +86,27 @@ save_state() {
 	if [ "$_force" != "1" ] && [ $((_now - _last)) -ge 0 ] && [ $((_now - _last)) -lt "$PERSIST_THROTTLE" ]; then
 		return 0
 	fi
-	if cp -f "$STATE" "$_pfile.tmp.$$" 2>/dev/null && mv -f "$_pfile.tmp.$$" "$_pfile"; then
+	_ok=0
+	_pfile="$(persist_path)" && [ -n "$_pfile" ] && [ -s "$STATE" ] || _pfile=""
+	if [ -n "$_pfile" ]; then
+		if cp -f "$STATE" "$_pfile.tmp.$$" 2>/dev/null && mv -f "$_pfile.tmp.$$" "$_pfile"; then
+			_ok=1
+		else
+			rm -f "$_pfile.tmp.$$" 2>/dev/null
+		fi
+	fi
+	_tfile="$(trend_path)" && [ -n "$_tfile" ] && [ -s "$TREND" ] || _tfile=""
+	if [ -n "$_tfile" ]; then
+		if cp -f "$TREND" "$_tfile.tmp.$$" 2>/dev/null && mv -f "$_tfile.tmp.$$" "$_tfile"; then
+			_ok=1
+		else
+			rm -f "$_tfile.tmp.$$" 2>/dev/null
+		fi
+	fi
+	if [ "$_ok" = "1" ]; then
 		echo "$_now" > "$TMPDIR/persist.ts"
 		return 0
 	fi
-	rm -f "$_pfile.tmp.$$" 2>/dev/null
 	return 1
 }
 
@@ -123,11 +140,64 @@ update_peak() {
 	return 0
 }
 
+trend_path() {
+	mkdir -p "$STATEDIR" 2>/dev/null || return 1
+	printf '%s/online-hours.tsv' "$STATEDIR"
+}
+
+load_trend() {
+	[ -s "$TREND" ] && return 0
+	_pfile="$(trend_path)" || return 0
+	[ -n "$_pfile" ] && [ -s "$_pfile" ] || return 0
+	mkdir -p "$TMPDIR" 2>/dev/null
+	cp -f "$_pfile" "$TREND.tmp.$$" 2>/dev/null && mv -f "$TREND.tmp.$$" "$TREND"
+}
+
+# 记录每小时的在线客户端数（供首页「在线客户端」曲线使用）：
+#   TREND 行格式 <YYYY-MM-DD>\t<HH>\t<该小时最后一次采样在线数>\t<该小时最大在线数>，
+#   按时间顺序追加，同一小时每次采样覆盖最后一行的 last 并抬高 max
+update_trend() {
+	_c="$1"; _now="$2"
+	case "$_c" in ''|*[!0-9]*) return 0 ;; esac
+	_day="$(date -d "@$_now" +%Y-%m-%d 2>/dev/null)"
+	_hr="$(date -d "@$_now" +%H 2>/dev/null)"
+	[ -n "$_day" ] && [ -n "$_hr" ] || return 0
+	[ -f "$TREND" ] || : > "$TREND"
+	_last="$(tail -n 1 "$TREND" 2>/dev/null)"
+	_lastday="$(printf '%s' "$_last" | awk -F '\t' '{ print $1 }')"
+	_lasthr="$(printf '%s' "$_last" | awk -F '\t' '{ print $2 }')"
+	_lastc="$(printf '%s' "$_last" | awk -F '\t' '{ print $3 + 0 }')"
+	_lastmax="$(printf '%s' "$_last" | awk -F '\t' '{ if ($4 != "") print $4 + 0; else print $3 + 0 }')"
+	case "$_lastc" in ''|*[!0-9]*) _lastc=0 ;; esac
+	case "$_lastmax" in ''|*[!0-9]*) _lastmax=0 ;; esac
+	if [ "$_lastday" = "$_day" ] && [ "$_lasthr" = "$_hr" ]; then
+		_max="$_lastmax"
+		[ "$_c" -gt "$_max" ] && _max="$_c"
+		awk -v d="$_day" -v h="$_hr" -v l="$_c" -v m="$_max" '
+			{ lines[NR] = $0 }
+			END {
+				if (NR > 0) lines[NR] = d "\t" h "\t" l "\t" m;
+				for (i = 1; i <= NR; i++) print lines[i];
+			}' "$TREND" > "$TREND.tmp.$$" && mv -f "$TREND.tmp.$$" "$TREND"
+	else
+		printf '%s\t%s\t%s\t%s\n' "$_day" "$_hr" "$_c" "$_c" >> "$TREND"
+	fi
+	# 超过约 400 天的旧记录裁剪掉
+	_cut="$(date -d "@$(( _now - 400 * 86400 ))" +%Y-%m-%d 2>/dev/null)"
+	_total="$(wc -l < "$TREND" 2>/dev/null | tr -d ' ')"
+	case "$_total" in ''|*[!0-9]*) _total=0 ;; esac
+	if [ -n "$_cut" ] && [ "$_total" -gt 9600 ]; then
+		awk -F '\t' -v cut="$_cut" '$1 >= cut' "$TREND" > "$TREND.tmp.$$" && mv -f "$TREND.tmp.$$" "$TREND"
+	fi
+	return 0
+}
+
 collect() {
 	now="$(date +%s)"
 	mkdir -p "$TMPDIR" || return 1
 	load_state
 	load_peak
+	load_trend
 	act="$TMPDIR/active.$$"
 	: > "$act"
 
@@ -235,6 +305,7 @@ collect() {
 	_on="$(awk 'END { print NR + 0 }' "$olist")"
 	rm -f "$olist"
 	update_peak "$_on" "$now"
+	update_trend "$_on" "$now"
 
 	# 3) nlbwmon 计数变化：与上一次采样比较（仅 10 分钟内的快照有效）
 	#    只认主机发出方向 tx_bytes 的增长
@@ -321,6 +392,7 @@ show() {
 	mkdir -p "$TMPDIR" 2>/dev/null
 	load_state
 	load_peak
+	load_trend
 	now="$(date +%s)"
 	online_ts=0
 	online_json=""
@@ -344,11 +416,39 @@ show() {
 	fi
 	case "$peak" in ''|*[!0-9]*) peak=0 ;; esac
 	case "$peak_at" in ''|*[!0-9]*) peak_at=0 ;; esac
+	trend_hours=""
+	trend_days="{}"
+	if [ -s "$TREND" ]; then
+		_today="$(date -d "@$now" +%Y-%m-%d 2>/dev/null)"
+		trend_hours="$(awk -F '\t' -v today="$_today" '
+			$1 == today && $2 ~ /^[0-9][0-9]?$/ && $3 ~ /^[0-9]+$/ {
+				h = $2 + 0;
+				if (h >= 0 && h < 24) {
+					seen[h] = 1;
+					v[h] = $3 + 0;
+				}
+			}
+			END {
+				for (i = 0; i < 24; i++)
+					printf "%s%s", (i ? "," : ""), (seen[i] ? v[i] : "null");
+			}' "$TREND" 2>/dev/null)"
+		trend_days="$(awk -F '\t' '
+			$1 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && $3 ~ /^[0-9]+$/ {
+				d = $1;
+				c = ($4 != "" ? $4 + 0 : $3 + 0);
+				if (!(d in v) || c > v[d]) v[d] = c;
+			}
+			END {
+				printf "{";
+				for (d in v) printf "%s\"%s\":%d", (n++ ? "," : ""), d, v[d];
+				printf "}";
+			}' "$TREND" 2>/dev/null)"
+	fi
 	hosts_json=""
 	if [ -s "$STATE" ]; then
 		hosts_json="$(awk 'NF == 2 { printf "%s\"%s\":%d", (n++ ? "," : ""), toupper($1), $2 + 0; }' "$STATE" 2>/dev/null)"
 	fi
-	printf '{"updated":%d,"onlineAt":%d,"peak":%d,"peakAt":%d,"online":[%s],"hosts":{%s}}\n' "$now" "$online_ts" "$peak" "$peak_at" "$online_json" "$hosts_json"
+	printf '{"updated":%d,"onlineAt":%d,"peak":%d,"peakAt":%d,"hours":[%s],"days":%s,"online":[%s],"hosts":{%s}}\n' "$now" "$online_ts" "$peak" "$peak_at" "$trend_hours" "$trend_days" "$online_json" "$hosts_json"
 }
 
 # 互斥锁：多个页面同时打开/刷新时避免并发采样互相覆盖计数快照

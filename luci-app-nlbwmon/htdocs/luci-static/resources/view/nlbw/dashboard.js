@@ -577,18 +577,41 @@ function protoColor(name) {
 
 function sparkSvg(vals, color, gid, key) {
   const w = 240, h = 40, padT = 4, padB = 2;
+  const n = vals ? vals.length : 0;
+  /* null 表示该采样点无数据（例如在线客户端曲线升级前的小时/天），跳过不画，也不按 0 处理 */
+  const valid = [];
+  for (let i = 0; i < n; i++) {
+    const v = vals[i];
+    if (v !== null && v !== undefined && isFinite(Number(v))) valid.push(i);
+  }
   let body;
-  if (!vals || vals.length < 2) {
+  if (n >= 2 && valid.length === 1) {
+    /* 只有一个有效采样点（例如今日首个有在线数据的时段）：只画一个圆点，不连成线 */
+    const x = valid[0] * w / (n - 1);
+    body = '<circle cx="' + x.toFixed(1) + '" cy="' + (h / 2).toFixed(1) + '" r="2.2" fill="' + color + '"/>';
+  } else if (n < 2 || valid.length < 2) {
     const y = h - padB;
     body = '<path d="M0,' + y + ' L' + w + ',' + y + '" fill="none" stroke="' + color + '" stroke-width="1.4" stroke-opacity=".45"/>';
   } else {
-    const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    let min = Infinity, max = -Infinity;
+    for (const i of valid) {
+      const v = Number(vals[i]);
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
     const span = (max - min) || 1;
-    const pts = vals.map(function(v, i) {
-      return [ i * w / (vals.length - 1), h - padB - (v - min) / span * (h - padT - padB) ];
-    });
-    const d = pts.map(function(p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
-    const area = d + ' L' + w + ',' + h + ' L0,' + h + ' Z';
+    const px = function(i) { return i * w / (n - 1); };
+    const py = function(v) { return h - padB - (Number(v) - min) / span * (h - padT - padB); };
+    let d = '', open = false;
+    for (let i = 0; i < n; i++) {
+      const v = vals[i];
+      if (v === null || v === undefined || !isFinite(Number(v))) { open = false; continue; }
+      d += (open ? 'L' : 'M') + px(i).toFixed(1) + ',' + py(v).toFixed(1) + ' ';
+      open = true;
+    }
+    d = d.trim();
+    const x0 = px(valid[0]), x1 = px(valid[valid.length - 1]);
+    const area = d + ' L' + x1.toFixed(1) + ',' + h + ' L' + x0.toFixed(1) + ',' + h + ' Z';
     body = '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
       '<stop offset="0" stop-color="' + color + '" stop-opacity=".18"/>' +
       '<stop offset="1" stop-color="' + color + '" stop-opacity="0"/>' +
@@ -1174,13 +1197,36 @@ function computeModel(period) {
     if (d && d.date)
       dayMap[d.date] = d;
   }
-  const pushSpark = function(v, label, tip) {
+  /* 在线客户端曲线：取后端 nlbwmon-lastseen 记录的真实同时在线数
+   * （今日每小时最后一个采样值 hours —— 当前小时即最新采样值，与卡片数值一致；
+   *   最近 N 天 / 历史月按天峰值 days；无采样记录的点为 null，不绘制也不按 0 处理）。
+   * 旧版后端没有趋势字段时返回 undefined，退回到原 daily-history 活跃主机数 */
+  const hasOnlineTrend = L.isObject(H.lastSeen) && (Array.isArray(H.lastSeen.hours) || L.isObject(H.lastSeen.days));
+  const trendHours = (L.isObject(H.lastSeen) && Array.isArray(H.lastSeen.hours)) ? H.lastSeen.hours : null;
+  const trendDays = (L.isObject(H.lastSeen) && L.isObject(H.lastSeen.days)) ? H.lastSeen.days : {};
+  const onlineHour = function(h) {
+    if (!hasOnlineTrend) return undefined;
+    if (!trendHours || h < 0 || h >= trendHours.length) return null;
+    const v = trendHours[h];
+    if (v === null || v === undefined) return null;
+    const n = Number(v);
+    return isFinite(n) ? n : null;
+  };
+  const onlineDay = function(ds) {
+    if (!hasOnlineTrend) return undefined;
+    if (!(ds in trendDays)) return null;
+    const v = trendDays[ds];
+    if (v === null || v === undefined) return null;
+    const n = Number(v);
+    return isFinite(n) ? n : null;
+  };
+  const pushSpark = function(v, label, tip, hostVal) {
     spark.total.push(v.total);
     spark.v4.push(v.v4);
     spark.v6.push(v.v6);
     spark.down.push(v.down);
     spark.up.push(v.up);
-    spark.hosts.push(v.hosts);
+    spark.hosts.push(hostVal === undefined ? v.hosts : hostVal);
     spark.labels.push(label || '');
     spark.tips.push(tip || label || '');
   };
@@ -1235,12 +1281,12 @@ function computeModel(period) {
       const label = pad2(h) + ':00';
       const tip = todayStr() + ' ' + label;
       if (!end) {
-        pushSpark(zeroV, label, tip);
+        pushSpark(zeroV, label, tip, onlineHour(h));
         continue;
       }
       if (!prev) {
         /* 当天首个快照之前的时段没有采样，不把之前累计误记到该小时 */
-        pushSpark(zeroV, label, tip);
+        pushSpark(zeroV, label, tip, onlineHour(h));
       } else {
         pushSpark({
           total: Math.max(0, end.total - prev.total),
@@ -1249,7 +1295,7 @@ function computeModel(period) {
           down: Math.max(0, end.rx - prev.rx),
           up: Math.max(0, end.tx - prev.tx),
           hosts: end.hosts
-        }, label, tip);
+        }, label, tip, onlineHour(h));
       }
       if (h < curHour) prev = end;
     }
@@ -1262,7 +1308,7 @@ function computeModel(period) {
       const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i);
       const ds = ymd(dt);
       const rec = dayMap[ds];
-      pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds);
+      pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds, onlineDay(ds));
     }
   } else {
     const parts = String(P || '').split('-');
@@ -1275,7 +1321,7 @@ function computeModel(period) {
       for (let dd = 1; dd <= endDay; dd++) {
         const ds = py + '-' + pad2(pm) + '-' + pad2(dd);
         const rec = dayMap[ds];
-        pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds);
+        pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds, onlineDay(ds));
       }
     }
   }
@@ -2062,9 +2108,18 @@ function selectPeriod(p) {
 function sparkPointY(vals, idx) {
   const h = 40, padT = 4, padB = 2;
   if (!vals || vals.length < 2) return h - padB;
-  const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+  const cur = vals[idx];
+  if (cur === null || cur === undefined || !isFinite(Number(cur))) return h - padB;
+  let min = Infinity, max = -Infinity;
+  for (const v of vals) {
+    if (v === null || v === undefined || !isFinite(Number(v))) continue;
+    const n = Number(v);
+    if (n < min) min = n;
+    if (n > max) max = n;
+  }
+  if (min === Infinity) return h - padB;
   const span = (max - min) || 1;
-  return h - padB - (vals[idx] - min) / span * (h - padT - padB);
+  return h - padB - (Number(cur) - min) / span * (h - padT - padB);
 }
 
 function hideSparkTips() {
@@ -2105,14 +2160,23 @@ function onSparkMove(ev) {
   const idx = n > 1 ? Math.round(frac * (n - 1)) : 0;
   const px = n > 1 ? idx / (n - 1) : 0.5;
 
-  dot.style.left = (px * 100) + '%';
-  dot.style.top = (sparkPointY(vals, idx) / 40 * 100) + '%';
-  dot.style.display = 'block';
+  const curVal = vals[idx];
+  const isNil = curVal === null || curVal === undefined || !isFinite(Number(curVal));
+  if (isNil) {
+    dot.style.display = 'none';
+  } else {
+    dot.style.left = (px * 100) + '%';
+    dot.style.top = (sparkPointY(vals, idx) / 40 * 100) + '%';
+    dot.style.display = 'block';
+  }
 
   const tips = m.spark.tips || [];
   const labels = m.spark.labels || [];
-  tip.querySelector('.nd-st-date').textContent = tips[idx] || labels[idx] || '';
-  tip.querySelector('.nd-st-val').textContent = key === 'hosts' ? fmtInt(vals[idx]) + ' 台' : fmtBytes(vals[idx]);
+  const tipDate = tips[idx] || labels[idx] || '';
+  tip.querySelector('.nd-st-date').textContent = tipDate;
+  /* 在线客户端曲线：日粒度取当天最大同时在线数，提示里标明「最多」以区别于当前在线数 */
+  const dayPoint = key === 'hosts' && !/[0-9][0-9]:[0-9][0-9]$/.test(tipDate);
+  tip.querySelector('.nd-st-val').textContent = isNil ? '无数据' : (key === 'hosts' ? (dayPoint ? '最多 ' : '') + fmtInt(curVal) + ' 台' : fmtBytes(curVal));
 
   tip.style.display = 'block';
   const cardRect = card.getBoundingClientRect();
