@@ -228,14 +228,14 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 /* 总流量统计行 */
 .nd-stat-row { display: flex; align-items: center; gap: 9px; height: 38px; }
 .nd-stat-ico { width: 18px; height: 18px; flex: none; }
-.nd-stat-name { font-size: 14px; color: var(--nd-text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-stat-val { font-size: 14px; color: var(--nd-text); font-weight: 400; white-space: nowrap; }
+.nd-stat-name { font-size: 13px; color: var(--nd-text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-stat-val { font-size: 13px; color: var(--nd-text); font-weight: 400; white-space: nowrap; }
 .nd-stat-val em { font-style: normal; font-weight: 400; color: var(--nd-sub); margin-left: 3px; }
 .nd-bar { width: 68px; height: 4px; border-radius: 2px; background: var(--nd-bar-bg); flex: none; overflow: hidden; }
 .nd-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--nd-bar-fill); }
 .nd-divider { height: 1px; background: var(--nd-divider); margin: 8px 0 4px; }
 .nd-stat-foot .nd-stat-name { color: var(--nd-muted); }
-.nd-stat-foot .nd-stat-val { font-size: 14px; color: var(--nd-text); font-weight: 400; margin-left: auto; }
+.nd-stat-foot .nd-stat-val { font-size: 13px; color: var(--nd-text); font-weight: 400; margin-left: auto; }
 
 /* 排行列表 */
 .nd-rank-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; font-size: 14px; font-weight: 600; color: var(--nd-text); line-height: 20px; }
@@ -251,10 +251,10 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-ico { width: 18px; height: 18px; flex: none; color: #7b8492; display: inline-flex; align-items: center; justify-content: center; }
 .nd-ico svg { width: 18px; height: 18px; }
 .nd-main { flex: 1; min-width: 0; }
-.nd-rtitle { font-size: 14px; color: var(--nd-text); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-rsub { font-size: 12px; color: var(--nd-sub); line-height: 16px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-num { font-size: 14px; color: var(--nd-text); white-space: nowrap; text-align: right; }
-.nd-num em { font-style: normal; font-size: 14px; color: var(--nd-sub); margin-left: 4px; }
+.nd-rtitle { font-size: 13px; color: var(--nd-text); line-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-rsub { font-size: 11px; color: var(--nd-sub); line-height: 15px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-num { font-size: 13px; color: var(--nd-text); white-space: nowrap; text-align: right; }
+.nd-num em { font-style: normal; font-size: 12px; color: var(--nd-sub); margin-left: 4px; }
 .nd-row .nd-bar { width: 40px; }
 .nd-proto-ico {
   width: 18px; height: 18px; border-radius: 5px; flex: none; display: inline-flex; align-items: center;
