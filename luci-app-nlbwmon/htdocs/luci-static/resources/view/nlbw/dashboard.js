@@ -225,7 +225,14 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-stat-foot .nd-stat-val { font-size: 14px; color: var(--nd-text); font-weight: 400; margin-left: auto; }
 
 /* 排行列表 */
-.nd-rank-head { display: flex; justify-content: space-between; padding: 0 2px 4px; font-size: 14px; font-weight: 600; color: var(--nd-text); line-height: 20px; }
+.nd-rank-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 4px; font-size: 14px; font-weight: 600; color: var(--nd-text); line-height: 20px; }
+.nd-sort-head {
+  display: inline-flex; align-items: center; gap: 3px; background: none; border: 0; padding: 0; margin: 0;
+  font-family: inherit; font-size: 14px; font-weight: 600; color: var(--nd-text); line-height: 20px; cursor: pointer;
+}
+.nd-sort-head:hover { color: var(--nd-green); }
+.nd-sort-head .nd-sort-arrow { display: inline-flex; color: var(--nd-green); }
+.nd-sort-head .nd-sort-arrow svg { width: 13px; height: 13px; }
 .nd-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px; position: relative; border-radius: 6px; }
 .nd-row:hover { background: var(--nd-row-hover); z-index: 40; }
 .nd-ico { width: 18px; height: 18px; flex: none; color: #7b8492; display: inline-flex; align-items: center; justify-content: center; }
@@ -279,6 +286,8 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 #nd-root .nd-card-head .nd-card-title { margin: 0 !important; }
 #nd-root .nd-sort-btn { background: var(--nd-pill-bg) !important; border: 0 !important; box-shadow: none !important; width: auto !important; min-width: 0 !important; height: 28px !important; min-height: 0 !important; padding: 0 8px 0 7px !important; font-size: 13px !important; line-height: 1 !important; }
 #nd-root .nd-sort-btn:hover { background: var(--nd-pill-bg-hover) !important; }
+#nd-root .nd-sort-head { background: none !important; border: 0 !important; box-shadow: none !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; padding: 0 !important; margin: 0 !important; font-size: 14px !important; font-weight: 600 !important; line-height: 20px !important; color: var(--nd-text) !important; }
+#nd-root .nd-sort-head:hover { color: var(--nd-green) !important; }
 #nd-root .nd-sort-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: 36px !important; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 14px !important; }
 #nd-root .nd-sort-item:hover { background: var(--nd-row-hover) !important; }
 #nd-root .nd-sort-item.on { background: var(--nd-item-on) !important; }
@@ -1097,41 +1106,27 @@ function sortedList(card, list) {
   });
 }
 
-function sortBtn(card) {
-  const def = SORT_DEFS[card];
+/* 列头排序：点击列头切换升/降序（数值列默认降序，名称列默认升序，再次点击反转） */
+function sortHead(card, key, label) {
   const st = sortState(card);
-  if (!def || !st)
-    return '';
   const cur = sortKeyDef(card, st.key);
-  let items = '';
-  for (const k of def.keys) {
-    const on = k.key === st.key;
-    items += '<button type="button" class="nd-sort-item' + (on ? ' on' : '') + '" data-act="sort-key" data-card="' + card + '" data-key="' + esc(k.key) + '">' +
-      '<span class="nd-dd-mark">' + (on ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
-      '<span class="nd-dd-text">' + esc(k.label) + '</span>' +
-    '</button>';
-  }
-  const targetDir = st.dir === 'asc' ? 'desc' : 'asc';
-  const dirLabel = targetDir === 'asc' ? '切换为升序' : '切换为降序';
-  items += '<div class="nd-sort-div"></div>' +
-    '<button type="button" class="nd-sort-item" data-act="sort-dir" data-card="' + card + '">' +
-      '<span class="nd-dd-mark">' + (targetDir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' +
-      '<span class="nd-dd-text">' + dirLabel + '</span>' +
-    '</button>';
-  return '<div class="nd-sort" data-sort="' + card + '">' +
-    '<button type="button" class="nd-sort-btn" data-act="sort-toggle" data-card="' + card + '" title="排序方式" aria-haspopup="menu" aria-expanded="false">' +
-      ICON_SORT +
-      '<span>' + esc(cur.label) + '</span>' +
-      '<span class="nd-sort-arrow">' + (st.dir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' +
-    '</button>' +
-    '<div class="nd-sort-menu" hidden>' + items + '</div>' +
+  const on = cur.key === key;
+  const arrow = on ? '<span class="nd-sort-arrow">' + (st.dir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' : '';
+  return '<button type="button" class="nd-sort-head' + (on ? ' on' : '') + '" data-act="sort-key" data-card="' + card + '" data-key="' + esc(key) + '" title="点击按' + esc(label) + '排序">' +
+    esc(label) + arrow +
+  '</button>';
+}
+
+function rankHead(card, leftKey, leftLabel, rightKey, rightLabel) {
+  return '<div class="nd-rank-head">' +
+    sortHead(card, leftKey, leftLabel) +
+    sortHead(card, rightKey, rightLabel) +
   '</div>';
 }
 
 function cardHead(card, title) {
   return '<div class="nd-card-head">' +
     '<h3 class="nd-card-title">' + title + '</h3>' +
-    sortBtn(card) +
   '</div>';
 }
 
@@ -1301,7 +1296,7 @@ function renderClientsCard(m) {
   const list = sortedList('clients', m.clientList).slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     cardHead('clients', '客户端排行') +
-    '<div class="nd-rank-head"><span>客户端</span><span>流量</span></div>';
+    rankHead('clients', 'name', '客户端', 'total', '流量');
   html += list.length ? clientRows(list, m) : '<div class="nd-empty">暂无客户端流量数据</div>';
   html += moreBtn('clients', m.clientList) + '</div>';
   return html;
@@ -1311,7 +1306,7 @@ function renderProtoCard(m) {
   const list = sortedList('proto', m.protoList).slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     cardHead('proto', '应用层协议排行') +
-    '<div class="nd-rank-head"><span>协议</span><span>流量</span></div>';
+    rankHead('proto', 'name', '协议', 'bytes', '流量');
   html += list.length ? protoRows(list, m) : '<div class="nd-empty">暂无协议统计数据</div>';
   html += moreBtn('proto', m.protoList) + '</div>';
   return html;
@@ -1321,7 +1316,7 @@ function renderConnCard(m) {
   const list = sortedList('conn', m.connList).slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     cardHead('conn', '连接数排行') +
-    '<div class="nd-rank-head"><span>客户端</span><span>连接数</span></div>';
+    rankHead('conn', 'name', '客户端', 'conns', '连接数');
   html += list.length ? connRows(list, m) : '<div class="nd-empty">暂无连接数据</div>';
   html += moreBtn('conn', m.connList) + '</div>';
   return html;
@@ -1331,7 +1326,7 @@ function renderActiveCard(m) {
   const list = sortedList('active', m.activeList).slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     cardHead('active', '最近活跃客户端') +
-    '<div class="nd-rank-head"><span>客户端</span><span>最后在线</span></div>';
+    rankHead('active', 'name', '客户端', 'lastSeen', '最后在线');
   html += list.length ? activeRows(list, m) : '<div class="nd-empty">暂无活跃记录</div>';
   html += moreBtn('active', m.activeList) + '</div>';
   return html;
@@ -1341,7 +1336,7 @@ function renderRateCard(m) {
   const list = sortedList('rate', m.rateList).slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     cardHead('rate', '客户端平均速率') +
-    '<div class="nd-rank-head"><span>客户端</span><span>平均速率</span></div>';
+    rankHead('rate', 'name', '客户端', 'rate', '平均速率');
   html += list.length ? rateRows(list, m) : '<div class="nd-empty">暂无速率数据</div>';
   html += moreBtn('rate', m.rateList) + '</div>';
   return html;
@@ -1523,14 +1518,6 @@ function closePopups() {
     const btn = dd.querySelector('.nd-dd-btn');
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
-  if (rootEl) {
-    for (const box of rootEl.querySelectorAll('.nd-sort')) {
-      const sm = box.querySelector('.nd-sort-menu');
-      if (sm) sm.hidden = true;
-      const sb = box.querySelector('.nd-sort-btn');
-      if (sb) sb.setAttribute('aria-expanded', 'false');
-    }
-  }
 }
 
 function applySortKey(card, key) {
@@ -1545,16 +1532,6 @@ function applySortKey(card, key) {
     st.key = kd.key;
     st.dir = kd.dir;
   }
-  closePopups();
-  renderPage();
-}
-
-function toggleSortDir(card) {
-  const st = sortState(card);
-  if (!st)
-    return;
-  st.dir = st.dir === 'asc' ? 'desc' : 'asc';
-  closePopups();
   renderPage();
 }
 
@@ -1698,27 +1675,10 @@ function onRootClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     selectPeriod(t.getAttribute('data-period'));
-  } else if (act === 'sort-toggle') {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const box = t.closest('.nd-sort');
-    const sm = box ? box.querySelector('.nd-sort-menu') : null;
-    if (!sm)
-      return;
-    const willOpen = sm.hidden;
-    closePopups();
-    if (willOpen) {
-      sm.hidden = false;
-      t.setAttribute('aria-expanded', 'true');
-    }
   } else if (act === 'sort-key') {
     ev.preventDefault();
     ev.stopPropagation();
     applySortKey(t.getAttribute('data-card'), t.getAttribute('data-key'));
-  } else if (act === 'sort-dir') {
-    ev.preventDefault();
-    ev.stopPropagation();
-    toggleSortDir(t.getAttribute('data-card'));
   }
 }
 
