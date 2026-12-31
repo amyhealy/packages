@@ -431,6 +431,7 @@ let H = {
   periods: [],
   period: 'today',
   data: null,
+  allData: null,
   baseline: null,
   todayClients: null,
   lastSeen: null,
@@ -438,6 +439,7 @@ let H = {
   running: true,
   hosts: {},
   model: null,
+  kpi: null,
   downRatio: 0.9,
   v4Ratio: 0.97,
   ipMap: {},
@@ -611,6 +613,28 @@ function loadHosts() {
   });
 }
 
+/* 全部历史汇总数据：当前实时库（download 不带 -t，含最新周期全部实时数据）+ 更早的历史周期库 */
+function loadAllData(periods, base) {
+  const list = (Array.isArray(periods) ? periods.slice() : []).sort();
+  const latest = list.length ? list[list.length - 1] : '';
+  const older = list.filter(function(p) { return p && p !== latest; });
+  if (!older.length) {
+    H.allData = base;
+    return Promise.resolve();
+  }
+  return Promise.all(older.map(function(p) {
+    return getAction([ 'download', '-t', p, '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]).catch(function() { return null; });
+  })).then(function(res) {
+    const cols = base.columns || [];
+    let rows = Array.isArray(base.data) ? base.data.slice() : [];
+    for (const r of res) {
+      if (r && Array.isArray(r.columns) && Array.isArray(r.data))
+        rows = rows.concat(r.data);
+    }
+    H.allData = { columns: cols, data: rows };
+  });
+}
+
 function loadAll() {
   return Promise.all([
     getAction([ 'periods' ]),
@@ -628,11 +652,13 @@ function loadAll() {
     H.daily = v[3];
     H.data = (v[4] && Array.isArray(v[4].columns)) ? v[4] : { columns: [], data: [] };
     computeRatios(H.data);
+    H.allData = H.data;
     H.running = v[5] ? !!v[5].running : true;
     if (L.isObject(v[7]) && L.isObject(v[7].clients))
       H.todayClients = v[7];
     if (H.period !== 'today' && !isRangePeriod(H.period) && H.periods.indexOf(H.period) < 0)
       H.period = 'today';
+    return loadAllData(H.periods, H.data);
   });
 }
 
@@ -683,10 +709,12 @@ function loadDaily() {
 
 /* ---------- 数据计算 ---------- */
 
-function computeModel() {
-  const isToday = H.period === 'today';
-  const isRange = isRangePeriod(H.period);
-  const src = H.data || { columns: [], data: [] };
+function computeModel(period) {
+  const P = period || P;
+  const isAll = P === 'all';
+  const isToday = P === 'today';
+  const isRange = isRangePeriod(P);
+  const src = (isAll ? H.allData : H.data) || { columns: [], data: [] };
   const col = {};
   (src.columns || []).forEach(function(c, i) { col[c] = i; });
   const now = Math.floor(Date.now() / 1000);
@@ -735,7 +763,7 @@ function computeModel() {
   if (isRange) {
     /* 最近 N 天：由 daily-history 逐日明细聚合
      * breakdown: [mac, bytes, conns, v4, v6]；protocols: [name, bytes, conns] */
-    const n = RANGE_DAYS[H.period];
+    const n = RANGE_DAYS[P];
     const startD = new Date();
     startD.setHours(0, 0, 0, 0);
     startD.setDate(startD.getDate() - (n - 1));
@@ -907,17 +935,32 @@ function computeModel() {
 
   /* 周期时长 */
   let periodStart;
-  if (isToday) {
+  if (isAll) {
+    /* 全部汇总：起始时间取最早的历史周期与每日历史中最早一天 */
+    let st = now;
+    const ps = (Array.isArray(H.periods) ? H.periods.slice().sort() : []);
+    if (ps.length) {
+      const t = new Date(ps[0] + 'T00:00:00').getTime() / 1000;
+      if (isFinite(t)) st = Math.min(st, t);
+    }
+    const dd = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days : [];
+    for (const d of dd) {
+      if (!d || !d.date) continue;
+      const t = new Date(d.date + 'T00:00:00').getTime() / 1000;
+      if (isFinite(t) && t < st) st = t;
+    }
+    periodStart = st;
+  } else if (isToday) {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
     periodStart = d.getTime() / 1000;
   } else if (isRange) {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
-    d.setDate(d.getDate() - (RANGE_DAYS[H.period] - 1));
+    d.setDate(d.getDate() - (RANGE_DAYS[P] - 1));
     periodStart = d.getTime() / 1000;
   } else {
-    periodStart = new Date(H.period + 'T00:00:00').getTime() / 1000;
+    periodStart = new Date(P + 'T00:00:00').getTime() / 1000;
   }
   const periodSecs = Math.max(60, now - periodStart);
 
@@ -1165,7 +1208,7 @@ function computeModel() {
       if (h < curHour) prev = end;
     }
   } else if (isRange) {
-    const n = RANGE_DAYS[H.period];
+    const n = RANGE_DAYS[P];
     const d0 = new Date();
     d0.setHours(0, 0, 0, 0);
     d0.setDate(d0.getDate() - (n - 1));
@@ -1176,7 +1219,7 @@ function computeModel() {
       pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds);
     }
   } else {
-    const parts = String(H.period || '').split('-');
+    const parts = String(P || '').split('-');
     const py = Number(parts[0]) || 0, pm = Number(parts[1]) || 0;
     if (py > 0 && pm > 0) {
       const nowD = new Date();
@@ -1194,9 +1237,10 @@ function computeModel() {
   return {
     isToday: isToday,
     isRange: isRange,
-    period: H.period,
-    periodLabel: periodLabel(H.period),
-    totalLabel: isToday ? '今日总流量' : (isRange ? periodLabel(H.period) + '总流量' : '周期总流量'),
+    period: P,
+    isAll: isAll,
+    periodLabel: isAll ? '全部' : periodLabel(P),
+    totalLabel: isAll ? '累计总流量' : (isToday ? '今日总流量' : (isRange ? periodLabel(P) + '总流量' : '周期总流量')),
     now: now,
     updated: updated,
     periodSecs: periodSecs,
@@ -1785,8 +1829,10 @@ function bindRowTips() {
 function renderPage() {
   if (!rootEl)
     return;
-  const m = computeModel();
+  const kpi = computeModel(H.period);
+  const m = computeModel('all');
   H.model = m;
+  H.kpi = kpi;
 
   let ddItems = '';
   for (const o of periodOptions()) {
@@ -1818,7 +1864,7 @@ function renderPage() {
         '</div>' +
       '</div>' +
     '</div>' +
-    renderKpis(m) +
+    renderKpis(kpi) +
     '<section class="nd-grid">' +
       renderTotalCard(m) +
       renderClientsCard(m) +
@@ -1990,7 +2036,7 @@ function onSparkMove(ev) {
     return;
   }
   const key = wrap.getAttribute('data-spark');
-  const m = H.model;
+  const m = H.kpi;
   const vals = m && m.spark && m.spark[key];
   if (!vals || !vals.length) {
     hideSparkTips();
