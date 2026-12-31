@@ -44,8 +44,8 @@ const CSS = `
   --nd-pill-bg-hover: #dfe3e9;
   --nd-item-on: #f6f6f6;
   max-width: none;
-  margin: 0;
-  padding: 4px 0 24px;
+  margin: -4px 0 0;
+  padding: 0 0 24px;
   color: var(--nd-text);
   font-family: 'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -90,7 +90,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-page.nd-loading { opacity: .55; pointer-events: none; transition: opacity .15s; }
 
 /* 页头 */
-.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+.nd-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; gap: 12px; flex-wrap: wrap; }
 .nd-head-left { display: flex; align-items: center; gap: 10px; position: relative; }
 .nd-head-right { display: flex; align-items: center; gap: 16px; }
 .nd-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: 0; color: var(--nd-text); line-height: 40px; }
@@ -188,7 +188,20 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-kpi-num { font-size: 28px; line-height: 1.4; font-weight: 400; color: var(--nd-text); letter-spacing: 0; white-space: nowrap; }
 .nd-kpi-num small { font-size: 16px; font-weight: 400; color: var(--nd-sub); margin-left: 3px; letter-spacing: 0; }
 .nd-kpi-pct { font-size: 16px; font-weight: 400; margin-top: 4px; white-space: nowrap; }
-.nd-spark { width: 100%; height: 36px; margin-top: auto; display: block; overflow: visible; }
+.nd-spark-wrap { position: relative; margin-top: auto; height: 36px; }
+.nd-spark { width: 100%; height: 100%; display: block; overflow: visible; }
+.nd-spark-dot {
+  position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
+  background: var(--nd-dot, #6b7280); box-shadow: 0 0 0 2px var(--nd-card-bg); pointer-events: none; display: none;
+}
+.nd-spark-tip {
+  position: absolute; z-index: 210; display: none; padding: 5px 9px 6px; border-radius: 7px;
+  background: var(--nd-menu-bg); border: 1px solid var(--nd-border); box-shadow: var(--nd-menu-shadow);
+  color: var(--nd-text); font-size: 12px; line-height: 1.45; white-space: nowrap; pointer-events: none;
+  transform: translate(-50%, -100%);
+}
+.nd-spark-tip .nd-st-date { color: var(--nd-sub); font-size: 12px; margin-right: 6px; }
+.nd-spark-tip .nd-st-val { font-size: 13px; font-weight: 600; color: var(--nd-text); }
 .nd-kpi-label { margin-top: 8px; font-size: 14px; font-weight: 400; line-height: 20px; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd-c-dark { color: var(--nd-text); }
 .nd-c-green { color: var(--nd-green); }
@@ -269,7 +282,8 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 #nd-root .nd-sort-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: 36px !important; min-height: 0 !important; margin: 0 !important; padding: 0 14px !important; font-size: 14px !important; }
 #nd-root .nd-sort-item:hover { background: var(--nd-row-hover) !important; }
 #nd-root .nd-sort-item.on { background: var(--nd-item-on) !important; }
-#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 18px !important; }
+#nd-root { display: block !important; gap: 0 !important; }
+#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 12px !important; }
 #nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
 
 @media (max-width: 1100px) {
@@ -446,28 +460,32 @@ function protoColor(name) {
   return PROTO_COLORS[h % PROTO_COLORS.length];
 }
 
-function sparkSvg(vals, color, gid) {
+function sparkSvg(vals, color, gid, key) {
   const w = 240, h = 40, padT = 4, padB = 2;
+  let body;
   if (!vals || vals.length < 2) {
     const y = h - padB;
-    return '<svg class="nd-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
-      '<path d="M0,' + y + ' L' + w + ',' + y + '" fill="none" stroke="' + color + '" stroke-width="1.4" stroke-opacity=".45"/></svg>';
+    body = '<path d="M0,' + y + ' L' + w + ',' + y + '" fill="none" stroke="' + color + '" stroke-width="1.4" stroke-opacity=".45"/>';
+  } else {
+    const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+    const span = (max - min) || 1;
+    const pts = vals.map(function(v, i) {
+      return [ i * w / (vals.length - 1), h - padB - (v - min) / span * (h - padT - padB) ];
+    });
+    const d = pts.map(function(p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+    const area = d + ' L' + w + ',' + h + ' L0,' + h + ' Z';
+    body = '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0" stop-color="' + color + '" stop-opacity=".18"/>' +
+      '<stop offset="1" stop-color="' + color + '" stop-opacity="0"/>' +
+      '</linearGradient></defs>' +
+      '<path d="' + area + '" fill="url(#' + gid + ')"/>' +
+      '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.6" ' +
+      'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>';
   }
-  const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
-  const span = (max - min) || 1;
-  const pts = vals.map(function(v, i) {
-    return [ i * w / (vals.length - 1), h - padB - (v - min) / span * (h - padT - padB) ];
-  });
-  const d = pts.map(function(p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
-  const area = d + ' L' + w + ',' + h + ' L0,' + h + ' Z';
-  return '<svg class="nd-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
-    '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
-    '<stop offset="0" stop-color="' + color + '" stop-opacity=".18"/>' +
-    '<stop offset="1" stop-color="' + color + '" stop-opacity="0"/>' +
-    '</linearGradient></defs>' +
-    '<path d="' + area + '" fill="url(#' + gid + ')"/>' +
-    '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.6" ' +
-    'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>';
+  return '<div class="nd-spark-wrap" data-spark="' + esc(key || '') + '" style="--nd-dot:' + color + '">' +
+    '<svg class="nd-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' + body + '</svg>' +
+    '<span class="nd-spark-dot"></span>' +
+  '</div>';
 }
 
 /* ---------- 数据加载 ---------- */
@@ -817,7 +835,7 @@ function computeModel() {
    * - 今日：daily-history.hours（nlbwmon-today 每小时记录的今日累计快照），相邻相减得每小时增量
    * - 最近 N 天：按日期逐日取 daily-history，无数据的日期补 0
    * - 历史周期（月）：该月逐日取 daily-history，无数据的日期补 0 */
-  const spark = { total: [], v4: [], v6: [], down: [], up: [], hosts: [], labels: [] };
+  const spark = { total: [], v4: [], v6: [], down: [], up: [], hosts: [], labels: [], tips: [] };
   const downRatio = totalToday > 0 ? down / totalToday : 0.9;
   const v4Ratio = totalToday > 0 ? v4 / totalToday : 0.97;
   const zeroV = { total: 0, v4: 0, v6: 0, down: 0, up: 0, hosts: 0 };
@@ -827,7 +845,7 @@ function computeModel() {
     if (d && d.date)
       dayMap[d.date] = d;
   }
-  const pushSpark = function(v, label) {
+  const pushSpark = function(v, label, tip) {
     spark.total.push(v.total);
     spark.v4.push(v.v4);
     spark.v6.push(v.v6);
@@ -835,6 +853,7 @@ function computeModel() {
     spark.up.push(v.up);
     spark.hosts.push(v.hosts);
     spark.labels.push(label || '');
+    spark.tips.push(tip || label || '');
   };
   const dayVals = function(d) {
     const b = Number(d.bytes) || 0;
@@ -885,13 +904,14 @@ function computeModel() {
       if (at) prev = at;
       const end = (h === curHour) ? live : snapOf(h + 1);
       const label = pad2(h) + ':00';
+      const tip = todayStr() + ' ' + label;
       if (!end) {
-        pushSpark(zeroV, label);
+        pushSpark(zeroV, label, tip);
         continue;
       }
       if (!prev) {
         /* 当天首个快照之前的时段没有采样，不把之前累计误记到该小时 */
-        pushSpark(zeroV, label);
+        pushSpark(zeroV, label, tip);
       } else {
         pushSpark({
           total: Math.max(0, end.total - prev.total),
@@ -900,7 +920,7 @@ function computeModel() {
           down: Math.max(0, end.rx - prev.rx),
           up: Math.max(0, end.tx - prev.tx),
           hosts: end.hosts
-        }, label);
+        }, label, tip);
       }
       if (h < curHour) prev = end;
     }
@@ -913,7 +933,7 @@ function computeModel() {
       const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + i);
       const ds = ymd(dt);
       const rec = dayMap[ds];
-      pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5));
+      pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds);
     }
   } else {
     const parts = String(H.period || '').split('-');
@@ -926,7 +946,7 @@ function computeModel() {
       for (let dd = 1; dd <= endDay; dd++) {
         const ds = py + '-' + pad2(pm) + '-' + pad2(dd);
         const rec = dayMap[ds];
-        pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5));
+        pushSpark(rec ? dayVals(rec) : zeroV, ds.substr(5), ds);
       }
     }
   }
@@ -1184,18 +1204,19 @@ function renderKpis(m) {
       pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
     { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
       pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
-    { key: 'online', label: '在线主机', num: String(s.online), unit: '台',
+    { key: 'hosts', label: '在线主机', num: String(s.online), unit: '台',
       pct: pctStr(s.hostCount > 0 ? s.online / s.hostCount : 0), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
   let html = '<section class="nd-kpis">';
   for (const it of items) {
     html += '<div class="nd-kpi-wrap">' +
-      '<div class="nd-card nd-kpi">' +
+      '<div class="nd-card nd-kpi" data-kpi="' + it.key + '">' +
         '<div class="nd-kpi-top">' +
           '<span class="nd-kpi-num">' + esc(it.num) + '<small>' + esc(it.unit) + '</small></span>' +
           (it.pct ? '<span class="nd-kpi-pct ' + it.pctCls + '">' + esc(it.pct) + '</span>' : '') +
         '</div>' +
-        sparkSvg(it.vals, it.color, 'nd-g-' + it.key) +
+        sparkSvg(it.vals, it.color, 'nd-g-' + it.key, it.key) +
+        '<div class="nd-spark-tip"><span class="nd-st-date"></span><span class="nd-st-val"></span></div>' +
       '</div>' +
       '<div class="nd-kpi-label ' + it.labelCls + '">' + esc(it.label) + '</div>' +
     '</div>';
@@ -1353,15 +1374,11 @@ function renderPage() {
   const html =
     '<div class="nd-head">' +
       '<div class="nd-head-left">' +
-        '<h2 class="nd-title">流量监控</h2>' +
+        '<h2 class="nd-title">宽带监控</h2>' +
         '<span class="nd-menu-wrap">' +
           '<button type="button" class="nd-dots" data-act="menu" title="更多操作">' + ICON_DOTS + '</button>' +
           '<div class="nd-menu" id="nd-menu" hidden>' +
-            '<button type="button" class="nd-menu-item" data-act="toggle">' + (H.running ? '停用流量统计' : '启用流量统计') + '</button>' +
             '<button type="button" class="nd-menu-item nd-danger" data-act="reset">清除所有数据</button>' +
-            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/display') + '">详细统计</a>' +
-            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/config') + '">配置</a>' +
-            '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/backup') + '">备份</a>' +
           '</div>' +
         '</span>' +
       '</div>' +
@@ -1531,6 +1548,70 @@ function selectPeriod(p) {
   });
 }
 
+function sparkPointY(vals, idx) {
+  const h = 40, padT = 4, padB = 2;
+  if (!vals || vals.length < 2) return h - padB;
+  const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+  const span = (max - min) || 1;
+  return h - padB - (vals[idx] - min) / span * (h - padT - padB);
+}
+
+function hideSparkTips() {
+  if (!rootEl)
+    return;
+  for (const el of rootEl.querySelectorAll('.nd-spark-dot')) el.style.display = 'none';
+  for (const el of rootEl.querySelectorAll('.nd-spark-tip')) el.style.display = 'none';
+}
+
+/* 鼠标移到指标卡折线上：按最近的采样点显示日期与流量/数值 */
+function onSparkMove(ev) {
+  if (!rootEl)
+    return;
+  const wrap = ev.target && ev.target.closest ? ev.target.closest('.nd-spark-wrap') : null;
+  if (!wrap) {
+    hideSparkTips();
+    return;
+  }
+  const key = wrap.getAttribute('data-spark');
+  const m = H.model;
+  const vals = m && m.spark && m.spark[key];
+  if (!vals || !vals.length) {
+    hideSparkTips();
+    return;
+  }
+  const card = wrap.closest('.nd-kpi');
+  const tip = card ? card.querySelector('.nd-spark-tip') : null;
+  const dot = wrap.querySelector('.nd-spark-dot');
+  if (!card || !tip || !dot)
+    return;
+  for (const el of rootEl.querySelectorAll('.nd-spark-tip')) if (el !== tip) el.style.display = 'none';
+  for (const el of rootEl.querySelectorAll('.nd-spark-dot')) if (el !== dot) el.style.display = 'none';
+
+  const rect = wrap.getBoundingClientRect();
+  const n = vals.length;
+  let frac = (ev.clientX - rect.left) / (rect.width || 1);
+  frac = Math.max(0, Math.min(1, frac));
+  const idx = n > 1 ? Math.round(frac * (n - 1)) : 0;
+  const px = n > 1 ? idx / (n - 1) : 0.5;
+
+  dot.style.left = (px * 100) + '%';
+  dot.style.top = (sparkPointY(vals, idx) / 40 * 100) + '%';
+  dot.style.display = 'block';
+
+  const tips = m.spark.tips || [];
+  const labels = m.spark.labels || [];
+  tip.querySelector('.nd-st-date').textContent = tips[idx] || labels[idx] || '';
+  tip.querySelector('.nd-st-val').textContent = key === 'hosts' ? fmtInt(vals[idx]) + ' 台' : fmtBytes(vals[idx]);
+
+  tip.style.display = 'block';
+  const cardRect = card.getBoundingClientRect();
+  const dotX = rect.left - cardRect.left + px * rect.width;
+  const half = (tip.offsetWidth || 110) / 2 + 6;
+  const maxX = Math.max(half, cardRect.width - half);
+  tip.style.left = Math.max(half, Math.min(maxX, dotX)) + 'px';
+  tip.style.top = (rect.top - cardRect.top - 6) + 'px';
+}
+
 function onRootClick(ev) {
   const t = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
   if (!t)
@@ -1613,6 +1694,8 @@ return view.extend({
     }
     rootEl = E('div', { 'class': 'nd-page', 'id': 'nd-root' });
     rootEl.addEventListener('click', onRootClick);
+    rootEl.addEventListener('mousemove', onSparkMove);
+    rootEl.addEventListener('mouseleave', hideSparkTips);
     if (!menuBound) {
       menuBound = true;
       document.addEventListener('click', function(ev) {
