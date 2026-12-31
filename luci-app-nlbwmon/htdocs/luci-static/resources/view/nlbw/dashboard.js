@@ -17,29 +17,33 @@ const TOP_N = 5;
 const MAX_ROWS = 100;
 
 const CSS = `
+@font-face { font-family: 'Rubik'; src: url('/luci-static/resources/view/nlbw/rubik-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Rubik'; src: url('/luci-static/resources/view/nlbw/rubik-500.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Rubik'; src: url('/luci-static/resources/view/nlbw/rubik-600.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Rubik'; src: url('/luci-static/resources/view/nlbw/rubik-700.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: swap; }
 .nd-page {
   --nd-card-bg: #ffffff;
   --nd-border: #e5e8ec;
-  --nd-text: #2f3237;
-  --nd-text-2: #4b5059;
-  --nd-muted: #6b7280;
-  --nd-sub: #a2a8b2;
+  --nd-text: #3d3d3d;
+  --nd-text-2: #3d3d3d;
+  --nd-muted: #5b5b5b;
+  --nd-sub: #5b5b5b;
   --nd-bar-bg: #e8eaee;
   --nd-bar-fill: #8d949e;
   --nd-row-hover: #f7f8fa;
   --nd-divider: #edeff2;
   --nd-menu-bg: #ffffff;
   --nd-menu-shadow: 0 10px 28px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.06);
-  --nd-green: #1e9e6a;
-  --nd-orange: #de8b09;
-  --nd-purple: #8b6cd6;
+  --nd-green: #67b279;
+  --nd-orange: #e9653a;
+  --nd-purple: #a870b2;
   --nd-blue: #3b82f6;
-  --nd-gray: #6b7280;
+  --nd-gray: #5b5b5b;
   max-width: 1240px;
   margin: 0 auto;
   padding: 4px 2px 24px;
   color: var(--nd-text);
-  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  font-family: 'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 @media (prefers-color-scheme: dark) {
@@ -78,12 +82,12 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 /* 页头 */
 .nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
 .nd-head-left { display: flex; align-items: center; gap: 14px; position: relative; }
-.nd-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .2px; color: var(--nd-text); line-height: 1.2; }
+.nd-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: 0; color: var(--nd-text); line-height: 40px; }
 .nd-switch {
   width: 34px; height: 18px; border-radius: 9px; border: 0; padding: 0; background: #c5cad1;
   position: relative; display: inline-block; flex: none; cursor: pointer; transition: background .15s;
 }
-.nd-switch.on { background: #2f9e6a; }
+.nd-switch.on { background: var(--nd-green); }
 .nd-switch > i {
   position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
   border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s;
@@ -102,7 +106,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-menu[hidden] { display: none; }
 .nd-menu-item {
   display: block; text-align: left; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
-  background: none; color: var(--nd-text); font-size: 13px; font-family: inherit; cursor: pointer;
+  background: none; color: var(--nd-text); font-size: 14px; font-family: inherit; cursor: pointer;
   text-decoration: none; line-height: 1.4; white-space: nowrap;
 }
 .nd-menu-item:hover { background: var(--nd-row-hover); }
@@ -110,13 +114,13 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-head-right { display: flex; align-items: center; gap: 16px; }
 .nd-linkbtn {
   display: inline-flex; align-items: center; gap: 6px; background: none; border: 0;
-  padding: 0; font-family: inherit; font-size: 13.5px; color: var(--nd-text-2); cursor: pointer;
+  padding: 0; font-family: inherit; font-size: 16px; color: var(--nd-text); cursor: pointer;
 }
 .nd-linkbtn:hover { color: var(--nd-green); }
-.nd-linkbtn svg { width: 15px; height: 15px; color: #2f9e6a; }
+.nd-linkbtn svg { width: 16px; height: 16px; color: var(--nd-green); }
 .nd-period {
-  height: 30px; border: 1px solid var(--nd-border); border-radius: 6px; background: var(--nd-card-bg);
-  color: var(--nd-text-2); font-size: 13px; font-family: inherit; padding: 0 8px; cursor: pointer;
+  height: 32px; border: 1px solid var(--nd-border); border-radius: 6px; background: var(--nd-card-bg);
+  color: var(--nd-text); font-size: 16px; font-family: inherit; padding: 0 10px; cursor: pointer;
 }
 
 /* 卡片 */
@@ -124,18 +128,18 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   background: var(--nd-card-bg); border: 1px solid var(--nd-border); border-radius: 10px;
   padding: 16px 18px 12px; position: relative;
 }
-.nd-card-title { margin: 0 0 12px; font-size: 17px; font-weight: 600; color: var(--nd-text); line-height: 1.3; }
+.nd-card-title { margin: 0 0 14px; font-size: 20px; font-weight: 700; color: var(--nd-text); line-height: 24px; }
 
 /* 顶部指标卡 */
 .nd-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
 .nd-kpi-wrap { min-width: 0; }
-.nd-kpi { padding: 13px 15px 8px; height: 104px; display: flex; flex-direction: column; }
+.nd-kpi { padding: 14px 16px 8px; height: 126px; display: flex; flex-direction: column; }
 .nd-kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.nd-kpi-num { font-size: 25px; line-height: 1.1; font-weight: 400; color: var(--nd-text); letter-spacing: -.5px; white-space: nowrap; }
-.nd-kpi-num small { font-size: 13px; color: var(--nd-text-2); margin-left: 2px; letter-spacing: 0; }
-.nd-kpi-pct { font-size: 12px; font-weight: 500; margin-top: 3px; white-space: nowrap; }
+.nd-kpi-num { font-size: 28px; line-height: 1.4; font-weight: 400; color: var(--nd-text); letter-spacing: 0; white-space: nowrap; }
+.nd-kpi-num small { font-size: 16px; font-weight: 400; color: var(--nd-sub); margin-left: 3px; letter-spacing: 0; }
+.nd-kpi-pct { font-size: 16px; font-weight: 400; margin-top: 4px; white-space: nowrap; }
 .nd-spark { width: 100%; height: 36px; margin-top: auto; display: block; overflow: visible; }
-.nd-kpi-label { margin-top: 8px; font-size: 13px; font-weight: 500; padding-left: 2px; white-space: nowrap; }
+.nd-kpi-label { margin-top: 8px; font-size: 14px; font-weight: 400; line-height: 20px; padding-left: 2px; white-space: nowrap; }
 .nd-c-dark { color: var(--nd-text); }
 .nd-c-green { color: var(--nd-green); }
 .nd-c-orange { color: var(--nd-orange); }
@@ -148,26 +152,26 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 /* 总流量统计行 */
 .nd-stat-row { display: flex; align-items: center; gap: 9px; height: 38px; }
 .nd-stat-ico { width: 18px; height: 18px; flex: none; }
-.nd-stat-name { font-size: 13.5px; color: var(--nd-text-2); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-stat-val { font-size: 13px; color: var(--nd-muted); font-weight: 600; white-space: nowrap; }
-.nd-stat-val em { font-style: normal; font-weight: 400; color: var(--nd-sub); margin-left: 2px; }
+.nd-stat-name { font-size: 14px; color: var(--nd-text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-stat-val { font-size: 14px; color: var(--nd-text); font-weight: 400; white-space: nowrap; }
+.nd-stat-val em { font-style: normal; font-weight: 400; color: var(--nd-sub); margin-left: 3px; }
 .nd-bar { width: 68px; height: 4px; border-radius: 2px; background: var(--nd-bar-bg); flex: none; overflow: hidden; }
 .nd-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--nd-bar-fill); }
 .nd-divider { height: 1px; background: var(--nd-divider); margin: 8px 0 4px; }
 .nd-stat-foot .nd-stat-name { color: var(--nd-muted); }
-.nd-stat-foot .nd-stat-val { font-size: 13.5px; color: var(--nd-text-2); font-weight: 600; margin-left: auto; }
+.nd-stat-foot .nd-stat-val { font-size: 14px; color: var(--nd-text); font-weight: 400; margin-left: auto; }
 
 /* 排行列表 */
-.nd-rank-head { display: flex; justify-content: space-between; padding: 0 2px 4px; font-size: 12.5px; font-weight: 600; color: var(--nd-text-2); }
+.nd-rank-head { display: flex; justify-content: space-between; padding: 0 2px 4px; font-size: 14px; font-weight: 600; color: var(--nd-text); line-height: 20px; }
 .nd-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px; position: relative; border-radius: 6px; }
 .nd-row:hover { background: var(--nd-row-hover); z-index: 40; }
 .nd-ico { width: 18px; height: 18px; flex: none; color: #7b8492; display: inline-flex; align-items: center; justify-content: center; }
 .nd-ico svg { width: 18px; height: 18px; }
 .nd-main { flex: 1; min-width: 0; }
-.nd-rtitle { font-size: 13.5px; color: var(--nd-text); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-rsub { font-size: 11.5px; color: var(--nd-sub); line-height: 1.35; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.nd-num { font-size: 13px; color: var(--nd-text-2); white-space: nowrap; text-align: right; }
-.nd-num em { font-style: normal; font-size: 11.5px; color: var(--nd-sub); margin-left: 3px; }
+.nd-rtitle { font-size: 14px; color: var(--nd-text); line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-rsub { font-size: 12px; color: var(--nd-sub); line-height: 16px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-num { font-size: 14px; color: var(--nd-text); white-space: nowrap; text-align: right; }
+.nd-num em { font-style: normal; font-size: 14px; color: var(--nd-sub); margin-left: 4px; }
 .nd-row .nd-bar { width: 40px; }
 .nd-rowdots { width: 16px; height: 18px; flex: none; color: var(--nd-sub); display: inline-flex; align-items: center; justify-content: center; }
 .nd-rowdots svg { width: 13px; height: 13px; }
@@ -181,27 +185,27 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   min-width: 210px; display: none; pointer-events: none;
 }
 .nd-row:hover .nd-tip { display: block; }
-.nd-tip h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--nd-text); }
-.nd-tip p { margin: 0; font-size: 12px; color: var(--nd-muted); line-height: 1.65; white-space: nowrap; }
+.nd-tip h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--nd-text); }
+.nd-tip p { margin: 0; font-size: 12px; color: var(--nd-sub); line-height: 1.65; white-space: nowrap; }
 
-.nd-more { margin: 6px 0 0 2px; font-size: 13px; color: #2f9e6a; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+.nd-more { margin: 6px 0 0 2px; font-size: 14px; line-height: 20px; color: var(--nd-green); background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
 .nd-more:hover { text-decoration: underline; }
-.nd-empty { padding: 18px 0 12px; font-size: 13px; color: var(--nd-sub); text-align: center; }
+.nd-empty { padding: 18px 0 12px; font-size: 14px; color: var(--nd-sub); text-align: center; }
 
 /* 活跃客户端 / 平均速率 */
 .nd-online { color: var(--nd-green); }
 .nd-offline { color: var(--nd-sub); }
 
 /* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
-#nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 22px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 1.2 !important; height: auto !important; letter-spacing: .2px !important; }
+#nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 32px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 40px !important; height: auto !important; letter-spacing: 0 !important; font-family: inherit !important; }
 #nd-root .nd-title::before, #nd-root .nd-title::after { content: none !important; }
 #nd-root .nd-switch { width: 34px !important; min-width: 0 !important; max-width: 34px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 9px !important; box-shadow: none !important; }
 #nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
 #nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
-#nd-root .nd-period { height: 30px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 8px !important; box-shadow: none !important; }
+#nd-root .nd-period { height: 32px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 10px !important; box-shadow: none !important; font-size: 16px !important; }
 #nd-root .nd-menu-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: auto !important; min-height: 0 !important; margin: 0 !important; }
 #nd-root .nd-more { background: none !important; border: 0 !important; box-shadow: none !important; width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
-#nd-root .nd-card-title { margin: 0 0 12px !important; padding: 0 !important; background: transparent !important; border: 0 !important; font-size: 17px !important; font-weight: 600 !important; color: var(--nd-text) !important; }
+#nd-root .nd-card-title { margin: 0 0 14px !important; padding: 0 !important; background: transparent !important; border: 0 !important; font-size: 20px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 24px !important; }
 #nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 18px !important; }
 #nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
 
@@ -220,14 +224,14 @@ const ICON_REFRESH = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
 const ICON_CLIENT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5.5" width="14" height="9" rx="1.5"/><path d="M6.5 14.5V17M10 14.5V17M13.5 14.5V17"/></svg>';
 const ICON_LINK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
 const ICON_SWAP = '<svg viewBox="0 0 20 20" fill="none" stroke="#3b82f6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12l-2.6-2.6M17 13H5l2.6 2.6"/></svg>';
-const ICON_DOWN = '<svg viewBox="0 0 20 20" fill="none" stroke="#1e9e6a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v11M6 10l4 4 4-4M4 17h12"/></svg>';
-const ICON_UP = '<svg viewBox="0 0 20 20" fill="none" stroke="#de8b09" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14V3M6 7l4-4 4 4M4 17h12"/></svg>';
+const ICON_DOWN = '<svg viewBox="0 0 20 20" fill="none" stroke="#67b279" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v11M6 10l4 4 4-4M4 17h12"/></svg>';
+const ICON_UP = '<svg viewBox="0 0 20 20" fill="none" stroke="#e9653a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14V3M6 7l4-4 4 4M4 17h12"/></svg>';
 const ICON_V4 = '<svg viewBox="0 0 20 20" fill="none" stroke="#3b82f6" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3.2 4.4 3.2 7s-1 5-3.2 7c-2.2-2-3.2-4.4-3.2-7S7.8 5 10 3z"/></svg>';
-const ICON_V6 = '<svg viewBox="0 0 20 20" fill="none" stroke="#8b6cd6" stroke-width="1.6" stroke-linejoin="round"><path d="M10 2.8 16.2 6.4v7.2L10 17.2l-6.2-3.6V6.4z"/><path d="M7.4 8.2l2.6 4 2.6-4" stroke-linecap="round"/></svg>';
-const ICON_CONN = '<svg viewBox="0 0 20 20" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
+const ICON_V6 = '<svg viewBox="0 0 20 20" fill="none" stroke="#a870b2" stroke-width="1.6" stroke-linejoin="round"><path d="M10 2.8 16.2 6.4v7.2L10 17.2l-6.2-3.6V6.4z"/><path d="M7.4 8.2l2.6 4 2.6-4" stroke-linecap="round"/></svg>';
+const ICON_CONN = '<svg viewBox="0 0 20 20" fill="none" stroke="#7f7f7f" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
 const ICON_CLOCK = '<svg viewBox="0 0 20 20" fill="none" stroke="#6b7280" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 5.8V10l2.8 1.8"/></svg>';
 
-const PROTO_COLORS = [ '#3b82f6', '#1e9e6a', '#8b6cd6', '#de8b09', '#d14f2e', '#0e9aa7', '#c026d3', '#64748b' ];
+const PROTO_COLORS = [ '#3b82f6', '#67b279', '#a870b2', '#e9653a', '#d58500', '#0e9aa7', '#c026d3', '#7f7f7f' ];
 
 let H = {
   periods: [],
@@ -679,13 +683,13 @@ function renderKpis(m) {
     { key: 'v4', label: 'IPv4 流量', num: fmtParts(s.v4).num, unit: fmtParts(s.v4).unit,
       pct: pctStr(s.total > 0 ? s.v4 / s.total : 0), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
     { key: 'v6', label: 'IPv6 流量', num: fmtParts(s.v6).num, unit: fmtParts(s.v6).unit,
-      pct: pctStr(s.total > 0 ? s.v6 / s.total : 0), pctCls: 'nd-c-purple', color: '#8b6cd6', labelCls: 'nd-c-purple', vals: m.spark.v6 },
+      pct: pctStr(s.total > 0 ? s.v6 / s.total : 0), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.v6 },
     { key: 'down', label: '下载流量', num: fmtParts(s.down).num, unit: fmtParts(s.down).unit,
-      pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#1e9e6a', labelCls: 'nd-c-green', vals: m.spark.down },
+      pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
     { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
-      pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#de8b09', labelCls: 'nd-c-orange', vals: m.spark.up },
+      pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
     { key: 'online', label: '在线主机', num: String(s.online), unit: '台',
-      pct: pctStr(s.hostCount > 0 ? s.online / s.hostCount : 0), pctCls: 'nd-c-purple', color: '#8b6cd6', labelCls: 'nd-c-purple', vals: m.spark.hosts }
+      pct: pctStr(s.hostCount > 0 ? s.online / s.hostCount : 0), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
   let html = '<section class="nd-kpis">';
   for (const it of items) {
@@ -719,8 +723,8 @@ function renderTotalCard(m) {
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">总流量</h3>' +
     row(ICON_SWAP, '总流量', fmtBytes(s.total), '(合计)', 100, '#5b7fb8') +
-    row(ICON_DOWN, '下载流量', fmtBytes(s.down), '(' + p(s.down) + ')', bar(s.down), '#1e9e6a') +
-    row(ICON_UP, '上传流量', fmtBytes(s.up), '(' + p(s.up) + ')', bar(s.up), '#de8b09') +
+    row(ICON_DOWN, '下载流量', fmtBytes(s.down), '(' + p(s.down) + ')', bar(s.down), '#67b279') +
+    row(ICON_UP, '上传流量', fmtBytes(s.up), '(' + p(s.up) + ')', bar(s.up), '#e9653a') +
     row(ICON_V4, 'IPv4 流量', fmtBytes(s.v4), '(' + p(s.v4) + ')', bar(s.v4), '') +
     row(ICON_V6, 'IPv6 流量', fmtBytes(s.v6), '(' + p(s.v6) + ')', bar(s.v6), '') +
     row(ICON_CONN, '连接数', fmtInt(s.conns), '', 100, '') +
