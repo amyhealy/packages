@@ -11,6 +11,7 @@
 var RefreshIfaces = [];
 var RefreshTabs = ['5', 'h', 'd', 'm', 'y'];
 var ChartStates = {};
+const ICON_DOTS = '<svg viewBox="0 0 14 14" fill="currentColor"><circle cx="7" cy="2.5" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="7" cy="11.5" r="1.2"/></svg>';
 
 /* ---------- 顶部表格按日期着色：黄金角 137.508° 分布 60 色，60 天循环 ---------- */
 const ROW_COLOR_COUNT = 60;
@@ -163,6 +164,28 @@ const CHART_CSS = `
 .vnstat-tip-val{margin-left:auto;padding-left:14px;color:#000}
 .vnstat-tip-rate{color:#2b3441;font-size:11px}
 @media (max-width:520px){.vnstat-chart-grid{grid-template-columns:1fr}}
+/* 页头：标题 + 三点菜单（样式与 nlbwmon 首页一致） */
+#view .vs-head{display:flex;align-items:center;justify-content:space-between;margin:0 0 10px;gap:12px;flex-wrap:wrap}
+#view .vs-head-left{display:flex;align-items:center;gap:10px;position:relative}
+#view .vs-head .vs-title{margin:0 !important;padding:0 !important;background:transparent !important;border:0 !important;box-shadow:none !important;font-size:20px !important;font-weight:700 !important;color:#32325d !important;line-height:22px !important;height:auto !important;letter-spacing:0 !important;font-family:"Google Sans","Microsoft Yahei","WenQuanYi Micro Hei",sans-serif,"Helvetica Neue",Helvetica,"Hiragino Sans GB" !important}
+#view .vs-head .vs-title::before,#view .vs-head .vs-title::after{content:none !important}
+body.dark #view .vs-head .vs-title,[data-theme="dark"] #view .vs-head .vs-title{color:#e7eaf0 !important}
+.vs-menu-wrap{position:relative;display:inline-flex;align-items:center}
+#view .vs-dots{display:inline-flex !important;align-items:center !important;justify-content:center !important;width:26px !important;height:26px !important;min-width:0 !important;min-height:0 !important;padding:0 !important;margin:0 !important;background:none !important;border:0 !important;box-shadow:none !important;color:#767b84;cursor:pointer;border-radius:6px;line-height:1 !important}
+#view .vs-dots:hover{background:#f1f2f5 !important}
+body.dark #view .vs-dots:hover,[data-theme="dark"] #view .vs-dots:hover{background:#2b3038 !important}
+#view .vs-dots svg{display:block;width:14px;height:14px}
+.vs-menu{position:absolute;top:32px;left:0;z-index:100;min-width:150px;background:#fff;border:1px solid #e5e8ec;border-radius:8px;box-shadow:0 10px 28px rgba(16,24,40,.16),0 2px 6px rgba(16,24,40,.06);padding:6px;display:flex;flex-direction:column;gap:2px}
+.vs-menu[hidden]{display:none}
+#view .vs-menu-item{display:block !important;text-align:left !important;width:100% !important;padding:7px 10px !important;border:0 !important;border-radius:5px !important;background:none !important;color:#d14f2e !important;font-size:14px !important;font-family:inherit !important;cursor:pointer;text-decoration:none !important;line-height:1.4 !important;height:auto !important;min-height:0 !important;margin:0 !important;box-shadow:none !important;white-space:nowrap}
+#view .vs-menu-item:hover{background:#f7f8fa !important}
+body.dark .vs-menu,[data-theme="dark"] .vs-menu{background:#23272e;border-color:#363c45;box-shadow:0 10px 28px rgba(0,0,0,.5)}
+body.dark #view .vs-menu-item:hover,[data-theme="dark"] #view .vs-menu-item:hover{background:#2b3038 !important}
+@media (prefers-color-scheme:dark){
+.vs-menu{background:#23272e;border-color:#363c45;box-shadow:0 10px 28px rgba(0,0,0,.5)}
+#view .vs-menu-item:hover{background:#2b3038 !important}
+#view .vs-dots:hover{background:#2b3038 !important}
+}
 `;
 
 function pad2(n) {
@@ -1015,7 +1038,45 @@ function RefreshGraphs() {
 	});
 }
 
+function closeVsMenu() {
+	var menu = document.getElementById('vs-menu');
+	var btn = document.getElementById('vs-dots');
+
+	if (menu)
+		menu.hidden = true;
+
+	if (btn)
+		btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleVsMenu() {
+	var menu = document.getElementById('vs-menu');
+	var btn = document.getElementById('vs-dots');
+	var show = menu && menu.hidden;
+
+	if (!menu)
+		return;
+
+	menu.hidden = !show;
+
+	if (btn)
+		btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+
+document.addEventListener('click', function(ev) {
+	if (ev.target && ev.target.closest && ev.target.closest('.vs-menu-wrap'))
+		return;
+
+	closeVsMenu();
+});
+
+document.addEventListener('keydown', function(ev) {
+	if (ev.key === 'Escape')
+		closeVsMenu();
+});
+
 function IfacesResetData(ev) {
+	closeVsMenu();
 	ui.showModal(_('Delete data for ALL interfaces'), [
 		E('p', _('The data will be removed from the database permanently. This cannot be undone.')),
 		E('div', { 'class': 'right' }, [
@@ -1027,19 +1088,24 @@ function IfacesResetData(ev) {
 			E('div', {
 				'class': 'btn cbi-button-negative',
 				'click': function(ev) {
-					var if_count = 0;
-
-					RefreshIfaces.forEach(function (iface) {
-						fs.exec_direct('/usr/bin/vnstat', [ '--remove', '-i', iface, '--force' ], 'blob').then(function() {
-							fs.exec_direct('/usr/bin/vnstat', [ '--add', '-i', iface ], 'blob').then(function() {
-								if_count++;
-								if (if_count == RefreshIfaces.length) {
-									RefreshGraphs();
-								}
-							});
-						});
-					});
 					ui.hideModal();
+
+					var list = [];
+
+					RefreshIfaces.forEach(function(iface) {
+						if (list.indexOf(iface) < 0)
+							list.push(iface);
+					});
+
+					Promise.all(list.map(function(iface) {
+						return fs.exec_direct('/usr/bin/vnstat', [ '--remove', '-i', iface, '--force' ], 'blob').catch(function() {}).then(function() {
+							return fs.exec_direct('/usr/bin/vnstat', [ '--add', '-i', iface ], 'blob').catch(function() {});
+						});
+					})).then(function() {
+						RtClear();
+						RefreshGraphs();
+						ui.addNotification(null, E('p', '已删除所有接口的数据'));
+					});
 				}
 			}, _('Delete'))
 		])
@@ -1140,10 +1206,43 @@ return view.extend({
 			isRunning = data[0]['vnstat']['instances']['instance1']['running'];
 		} catch (e) { }
 
+		var dotsBtn = E('button', {
+			'type': 'button',
+			'class': 'vs-dots',
+			'id': 'vs-dots',
+			'title': '更多操作',
+			'aria-label': '更多操作',
+			'aria-haspopup': 'true',
+			'aria-expanded': 'false',
+			'click': function(ev) {
+				ev.stopPropagation();
+				toggleVsMenu();
+			}
+		});
+
+		dotsBtn.innerHTML = ICON_DOTS;
+
 		var view = E([], [
 			E('style', {}, CHART_CSS),
 
-			E('h2', [_('vnStat Graphs')]),
+			E('div', { 'class': 'vs-head' }, [
+				E('div', { 'class': 'vs-head-left' }, [
+					E('h2', { 'class': 'vs-title' }, [ _('vnStat Graphs') ]),
+					(!isReadonlyView) ? E('span', { 'class': 'vs-menu-wrap' }, [
+						dotsBtn,
+						E('div', { 'class': 'vs-menu', 'id': 'vs-menu', 'hidden': true }, [
+							E('button', {
+								'type': 'button',
+								'class': 'vs-menu-item',
+								'click': function(ev) {
+									ev.stopPropagation();
+									IfacesResetData(ev);
+								}
+							}, [ '删除所有数据' ])
+						])
+					]) : ''
+				])
+			]),
 
 			(isRunning == false) ? E('p', { 'class': 'alert-message warning' }, _('Warning: The service is not running, graphs will not be updated!')):E('p'),
 
@@ -1159,15 +1258,6 @@ return view.extend({
 
 		if (ifaces.length) {
 			ui.tabs.initTabGroup(view.lastElementChild.childNodes);
-
-			view.appendChild(E('div', { 'class': 'right' }, [
-				E('br'),
-				E('button', {
-					'class': 'cbi-button cbi-button-neutral',
-					'click': IfacesResetData,
-					'disabled': isReadonlyView
-				}, [ _('Clear data for all interfaces') ])
-			]));
 		}
 
 		// Preserve the interfaces for the poll/refresh function
