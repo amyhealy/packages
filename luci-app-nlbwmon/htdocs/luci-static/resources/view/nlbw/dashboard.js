@@ -99,7 +99,11 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; gap: 12px; flex-wrap: wrap; }
 .nd-head-left { display: flex; align-items: center; gap: 10px; position: relative; }
 .nd-head-right { display: flex; align-items: center; gap: 16px; }
-.nd-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: 0; color: var(--nd-text); line-height: 40px; }
+.nd-title {
+  margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0;
+  color: #32325d; line-height: 22px;
+  font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB";
+}
 .nd-menu-wrap { position: relative; display: inline-flex; align-items: center; }
 .nd-dots {
   display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
@@ -343,7 +347,8 @@ body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c;
 .nd-modal-list { max-height: 60vh; overflow-y: auto; padding-right: 4px; }
 
 /* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
-#nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 32px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 40px !important; height: auto !important; letter-spacing: 0 !important; font-family: inherit !important; }
+#nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 20px !important; font-weight: 700 !important; color: #32325d !important; line-height: 22px !important; height: auto !important; letter-spacing: 0 !important; font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB" !important; }
+body.dark #nd-root .nd-title, [data-theme="dark"] #nd-root .nd-title { color: #e7eaf0 !important; }
 #nd-root .nd-title::before, #nd-root .nd-title::after { content: none !important; }
 #nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
 #nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
@@ -1883,7 +1888,7 @@ function renderPage() {
   const html =
     '<div class="nd-head">' +
       '<div class="nd-head-left">' +
-        '<h2 class="nd-title">宽带监控</h2>' +
+        '<h2 class="nd-title">带宽监控</h2>' +
         '<span class="nd-menu-wrap">' +
           '<button type="button" class="nd-dots" data-act="menu" title="更多操作">' + ICON_DOTS + '</button>' +
           '<div class="nd-menu" id="nd-menu" hidden>' +
