@@ -572,7 +572,7 @@ function fmtDateTime(ts) {
 }
 
 function protoColor(name) {
-  if (!name || name === '其他') return '#9aa1ab';
+  if (!name || name === '未知') return '#9aa1ab';
   let h = 0;
   for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
   return PROTO_COLORS[h % PROTO_COLORS.length];
@@ -963,7 +963,7 @@ function computeModel(period) {
       if (Array.isArray(d.protocols)) {
         for (const p of d.protocols) {
           if (!Array.isArray(p) || !p[0]) continue;
-          const name = (p[0] === 'other' || p[0] === '') ? '其他' : String(p[0]);
+          const name = (p[0] === 'other' || p[0] === '') ? '未知' : String(p[0]);
           if (!protos[name])
             protos[name] = { name: name, bytes: 0, conns: 0 };
           protos[name].bytes += Number(p[1]) || 0;
@@ -986,7 +986,7 @@ function computeModel(period) {
         if (!ent) continue;
       }
       const l7 = row[col.layer7];
-      const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '其他' : String(l7);
+      const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '未知' : String(l7);
 
       if (!macs[mac])
         macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ip4: '', ipBytes: 0 };
@@ -1083,7 +1083,7 @@ function computeModel(period) {
     for (const pp of d.protocols) {
       if (!Array.isArray(pp) || !pp[0])
         continue;
-      const nm = (pp[0] === 'other' || pp[0] === '') ? '其他' : String(pp[0]);
+      const nm = (pp[0] === 'other' || pp[0] === '') ? '未知' : String(pp[0]);
       todayProto[nm] = (todayProto[nm] || 0) + (Number(pp[1]) || 0);
     }
     break;
@@ -1700,7 +1700,7 @@ function protoRows(list, m) {
   let html = '';
   for (const it of list) {
     const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
-    const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
+    const badge = it.name === '未知' ? '…' : esc(it.name.charAt(0).toUpperCase());
     const tip = '<h4>协议详情</h4>' +
       '<p>协议：' + esc(it.name) + '</p>' +
       '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
@@ -1725,7 +1725,7 @@ function protoModalRows(list, m) {
   let html = '';
   for (const it of list) {
     const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
-    const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
+    const badge = it.name === '未知' ? '…' : esc(it.name.charAt(0).toUpperCase());
     const tip = '<h4>协议详情</h4>' +
       '<p>协议：' + esc(it.name) + '</p>' +
       '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
