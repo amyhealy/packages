@@ -464,11 +464,12 @@ collect_locked() {
 			rm -rf "$_lk" 2>/dev/null
 			continue
 		fi
-		# 没有 pid 文件（旧版锁或刚创建尚未写入）时，仅当锁已存在较久才回收
+		# 没有 pid 文件（旧版锁或刚创建尚未写入）：等 1 秒再确认，仍无 pid 说明持锁进程已不在，回收
+		# （不依赖 stat 的 mtime 输出，部分 busybox 的 stat 不支持 -c 会导致旧锁永远无法回收）
 		if [ -z "$_pid" ]; then
-			_mt="$(stat -c %Y "$_lk" 2>/dev/null || echo 0)"
-			case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
-			if [ "$_mt" -gt 0 ] && [ $(( $(date +%s) - _mt )) -ge 45 ]; then
+			sleep 1
+			_pid="$(cat "$_lk/pid" 2>/dev/null)"
+			if [ -z "$_pid" ]; then
 				rm -rf "$_lk" 2>/dev/null
 				continue
 			fi
