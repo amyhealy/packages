@@ -364,6 +364,7 @@ body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c;
 #nd-root .nd-sort-item.on { background: var(--nd-item-on) !important; }
 #nd-root { display: block !important; gap: 0 !important; }
 #nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 12px !important; }
+#nd-root .nd-head-left { padding-left: 28.8px !important; }
 #nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
 
 @media (max-width: 1100px) {
@@ -522,9 +523,18 @@ function fmtRate(bytesPerSec) {
   return p.num + ' ' + p.unit + '/s';
 }
 
+/* 大数字以 K / M / B（千 / 百万 / 十亿）为单位缩写，小于 1000 时显示整数 */
 function fmtInt(n) {
-  n = Math.round(Number(n) || 0);
-  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  n = Math.max(0, Number(n) || 0);
+  const units = [ '', 'K', 'M', 'B', 'T' ];
+  let i = 0, v = n;
+  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
+  if (i === 0) return String(Math.round(v));
+  let num;
+  if (v >= 100) num = v.toFixed(0);
+  else if (v >= 10) num = v.toFixed(2).replace(/\.?0+$/, '');
+  else num = v.toFixed(2);
+  return num + units[i];
 }
 
 function pctStr(ratio) {
