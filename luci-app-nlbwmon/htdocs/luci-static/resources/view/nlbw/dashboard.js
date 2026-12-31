@@ -201,6 +201,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   background: var(--nd-dot, #6b7280); box-shadow: 0 0 0 2px var(--nd-card-bg); pointer-events: none; display: none;
 }
 .nd-spark-tip {
+  font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB";
   position: absolute; z-index: 210; display: none; padding: 5px 9px 6px; border-radius: 7px;
   background: var(--nd-menu-bg); border: 1px solid var(--nd-border); box-shadow: var(--nd-menu-shadow);
   color: var(--nd-text); font-size: 12px; line-height: 1.45; white-space: nowrap; pointer-events: none;
@@ -254,6 +255,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   justify-content: center; font-size: 9px; font-weight: 700; color: #fff; letter-spacing: -.2px;
 }
 .nd-tip {
+  font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB";
   position: absolute; z-index: 60; left: 12px; top: 44px; background: var(--nd-menu-bg);
   border-radius: 8px; padding: 10px 14px 11px; box-shadow: var(--nd-menu-shadow);
   min-width: 210px; display: none !important; pointer-events: none;
@@ -276,7 +278,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   position: fixed; z-index: 100000; display: none; pointer-events: none;
   background: #ffffff; color: #3d3d3d; border-radius: 8px; padding: 10px 14px 11px;
   box-shadow: 0 10px 28px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.06);
-  font-family: 'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB";
 }
 .nd-tip-float h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: #3d3d3d; }
 .nd-tip-float p { margin: 0; font-size: 12px; color: #5b5b5b; line-height: 1.65; white-space: nowrap; }
