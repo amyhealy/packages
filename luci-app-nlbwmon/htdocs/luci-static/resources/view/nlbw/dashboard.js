@@ -15,6 +15,7 @@ const ACTION = '/usr/libexec/nlbwmon-action';
 const ONLINE_WINDOW = 300;   /* 5 分钟内活跃视为在线 */
 const TOP_N = 5;
 const MAX_ROWS = 100;
+const RANGE_DAYS = { '3d': 3, '7d': 7, '30d': 30 };   /* 最近 N 天（含今天） */
 
 const CSS = `
 @font-face { font-family: 'Rubik'; src: url('/luci-static/resources/view/nlbw/rubik-400.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
@@ -39,9 +40,12 @@ const CSS = `
   --nd-purple: #a870b2;
   --nd-blue: #3b82f6;
   --nd-gray: #5b5b5b;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 4px 2px 24px;
+  --nd-pill-bg: #e9ecf0;
+  --nd-pill-bg-hover: #dfe3e9;
+  --nd-item-on: #f6f6f6;
+  max-width: none;
+  margin: 0;
+  padding: 4px 0 24px;
   color: var(--nd-text);
   font-family: 'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -60,6 +64,9 @@ const CSS = `
     --nd-divider: #343a43;
     --nd-menu-bg: #23272e;
     --nd-menu-shadow: 0 10px 28px rgba(0,0,0,.5);
+    --nd-pill-bg: #2f343c;
+    --nd-pill-bg-hover: #363c46;
+    --nd-item-on: #2d323a;
   }
 }
 body.dark .nd-page, [data-theme="dark"] .nd-page {
@@ -75,12 +82,15 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
   --nd-divider: #343a43;
   --nd-menu-bg: #23272e;
   --nd-menu-shadow: 0 10px 28px rgba(0,0,0,.5);
+  --nd-pill-bg: #2f343c;
+  --nd-pill-bg-hover: #363c46;
+  --nd-item-on: #2d323a;
 }
 .nd-page * { box-sizing: border-box; }
 .nd-page.nd-loading { opacity: .55; pointer-events: none; transition: opacity .15s; }
 
 /* 页头 */
-.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 12px; flex-wrap: wrap; }
 .nd-head-left { display: flex; align-items: center; gap: 14px; position: relative; }
 .nd-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: 0; color: var(--nd-text); line-height: 40px; }
 .nd-switch {
@@ -111,17 +121,40 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 }
 .nd-menu-item:hover { background: var(--nd-row-hover); }
 .nd-menu-item.nd-danger { color: #d14f2e; }
-.nd-head-right { display: flex; align-items: center; gap: 16px; }
+.nd-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin: 0 0 16px; }
 .nd-linkbtn {
-  display: inline-flex; align-items: center; gap: 6px; background: none; border: 0;
-  padding: 0; font-family: inherit; font-size: 16px; color: var(--nd-text); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px; background: none; border: 0;
+  padding: 6px 4px; font-family: inherit; font-size: 16px; color: var(--nd-text); cursor: pointer;
 }
 .nd-linkbtn:hover { color: var(--nd-green); }
-.nd-linkbtn svg { width: 16px; height: 16px; color: var(--nd-green); }
-.nd-period {
-  height: 32px; border: 1px solid var(--nd-border); border-radius: 6px; background: var(--nd-card-bg);
-  color: var(--nd-text); font-size: 16px; font-family: inherit; padding: 0 10px; cursor: pointer;
+.nd-linkbtn svg { width: 17px; height: 17px; color: var(--nd-green); }
+
+/* 周期下拉（AdGuard 风格） */
+.nd-dd { position: relative; }
+.nd-dd-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 12px;
+  border: 0; border-radius: 8px; background: var(--nd-pill-bg); color: var(--nd-text);
+  font-family: inherit; font-size: 15px; cursor: pointer; white-space: nowrap;
 }
+.nd-dd-btn:hover { background: var(--nd-pill-bg-hover); }
+.nd-dd-btn svg { width: 16px; height: 16px; color: var(--nd-text); transition: transform .15s; }
+.nd-dd.open .nd-dd-btn svg { transform: rotate(180deg); }
+.nd-dd-menu {
+  position: absolute; right: 0; top: 40px; z-index: 130; min-width: 210px; padding: 6px 0;
+  background: var(--nd-menu-bg); border-radius: 10px; box-shadow: var(--nd-menu-shadow);
+}
+.nd-dd-menu[hidden] { display: none; }
+.nd-dd-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 42px; padding: 0 16px;
+  border: 0; background: none; color: var(--nd-text); font-family: inherit; font-size: 15px;
+  text-align: left; cursor: pointer;
+}
+.nd-dd-item:hover { background: var(--nd-row-hover); }
+.nd-dd-item.on { background: var(--nd-item-on); }
+.nd-dd-mark { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; color: var(--nd-green); }
+.nd-dd-mark svg { width: 16px; height: 16px; }
+.nd-dd-dot { width: 4px; height: 4px; border-radius: 50%; background: #b4b9c0; display: block; }
+.nd-dd-text { flex: 1; white-space: nowrap; }
 
 /* 卡片 */
 .nd-card {
@@ -139,7 +172,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-kpi-num small { font-size: 16px; font-weight: 400; color: var(--nd-sub); margin-left: 3px; letter-spacing: 0; }
 .nd-kpi-pct { font-size: 16px; font-weight: 400; margin-top: 4px; white-space: nowrap; }
 .nd-spark { width: 100%; height: 36px; margin-top: auto; display: block; overflow: visible; }
-.nd-kpi-label { margin-top: 8px; font-size: 14px; font-weight: 400; line-height: 20px; padding-left: 2px; white-space: nowrap; }
+.nd-kpi-label { margin-top: 8px; font-size: 14px; font-weight: 400; line-height: 20px; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd-c-dark { color: var(--nd-text); }
 .nd-c-green { color: var(--nd-green); }
 .nd-c-orange { color: var(--nd-orange); }
@@ -196,17 +229,25 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-online { color: var(--nd-green); }
 .nd-offline { color: var(--nd-sub); }
 
+/* 显示更多弹窗 */
+.nd-modal-page { max-width: none; margin: 0; padding: 0; }
+.nd-modal-head { padding: 0 2px 8px; }
+.nd-modal-list { max-height: 60vh; overflow-y: auto; padding-right: 4px; }
+
 /* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
 #nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 32px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 40px !important; height: auto !important; letter-spacing: 0 !important; font-family: inherit !important; }
 #nd-root .nd-title::before, #nd-root .nd-title::after { content: none !important; }
 #nd-root .nd-switch { width: 34px !important; min-width: 0 !important; max-width: 34px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 9px !important; box-shadow: none !important; }
 #nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
 #nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
-#nd-root .nd-period { height: 32px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 10px !important; box-shadow: none !important; font-size: 16px !important; }
+#nd-root .nd-dd-btn { background: var(--nd-pill-bg) !important; border: 0 !important; box-shadow: none !important; height: 34px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 10px 0 12px !important; font-size: 15px !important; line-height: 1 !important; }
+#nd-root .nd-dd-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: 42px !important; min-height: 0 !important; margin: 0 !important; padding: 0 16px !important; font-size: 15px !important; }
+#nd-root .nd-dd-item:hover { background: var(--nd-row-hover) !important; }
+#nd-root .nd-dd-item.on { background: var(--nd-item-on) !important; }
 #nd-root .nd-menu-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: auto !important; min-height: 0 !important; margin: 0 !important; }
 #nd-root .nd-more { background: none !important; border: 0 !important; box-shadow: none !important; width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
 #nd-root .nd-card-title { margin: 0 0 14px !important; padding: 0 !important; background: transparent !important; border: 0 !important; font-size: 20px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 24px !important; }
-#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 18px !important; }
+#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 6px !important; }
 #nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
 
 @media (max-width: 1100px) {
@@ -220,6 +261,8 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 `;
 
 const ICON_DOTS = '<svg viewBox="0 0 14 14" fill="currentColor"><circle cx="7" cy="2.5" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="7" cy="11.5" r="1.2"/></svg>';
+const ICON_CHEVRON = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5 10 12.5l5-5"/></svg>';
+const ICON_CHECK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 10.5 8 14l7.5-8"/></svg>';
 const ICON_REFRESH = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 8.2A6.6 6.6 0 1 0 16.4 12"/><path d="M16.6 3.8v4.6h-4.6"/></svg>';
 const ICON_CLIENT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5.5" width="14" height="9" rx="1.5"/><path d="M6.5 14.5V17M10 14.5V17M13.5 14.5V17"/></svg>';
 const ICON_LINK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
@@ -242,7 +285,10 @@ let H = {
   daily: null,
   running: true,
   hosts: {},
-  expanded: {},
+  model: null,
+  downRatio: 0.9,
+  v4Ratio: 0.97,
+  ipMap: {},
   refreshing: false
 };
 
@@ -259,9 +305,34 @@ function esc(s) {
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
-function todayStr() {
-  const d = new Date();
+function ymd(d) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function todayStr() {
+  return ymd(new Date());
+}
+
+function isRangePeriod(p) {
+  return Object.prototype.hasOwnProperty.call(RANGE_DAYS, p);
+}
+
+function periodLabel(p) {
+  if (p === 'today') return '今日';
+  if (RANGE_DAYS[p]) return '最近 ' + RANGE_DAYS[p] + ' 天';
+  return p + ' 起';
+}
+
+function periodOptions() {
+  const opts = [
+    { value: 'today', label: '今日' },
+    { value: '3d', label: '最近 3 天' },
+    { value: '7d', label: '最近 7 天' },
+    { value: '30d', label: '最近 30 天' }
+  ];
+  for (const p of H.periods)
+    opts.push({ value: p, label: p + ' 起' });
+  return opts;
 }
 
 function fmtParts(bytes) {
@@ -384,10 +455,31 @@ function loadAll() {
     H.lastSeen = v[2];
     H.daily = v[3];
     H.data = (v[4] && Array.isArray(v[4].columns)) ? v[4] : { columns: [], data: [] };
+    computeRatios(H.data);
     H.running = v[5] ? !!v[5].running : true;
-    if (H.period !== 'today' && H.periods.indexOf(H.period) < 0)
+    if (H.period !== 'today' && !isRangePeriod(H.period) && H.periods.indexOf(H.period) < 0)
       H.period = 'today';
   });
+}
+
+/* 从当前下载明细里提取 下载/上传 占比、IPv4/IPv6 占比与 MAC→IP 映射，供多日区间估算 */
+function computeRatios(src) {
+  const col = {};
+  (src.columns || []).forEach(function(c, i) { col[c] = i; });
+  let rx = 0, tx = 0, v4 = 0, v6 = 0;
+  const ipMap = {};
+  for (const row of (src.data || [])) {
+    const r = Number(row[col.rx_bytes]) || 0;
+    const t = Number(row[col.tx_bytes]) || 0;
+    rx += r; tx += t;
+    if ((Number(row[col.family]) || 4) === 6) v6 += r + t; else v4 += r + t;
+    const mac = String(row[col.mac] || '').toUpperCase();
+    const ip = String(row[col.ip] || '');
+    if (mac && ip && !ipMap[mac]) ipMap[mac] = ip;
+  }
+  H.downRatio = (rx + tx) > 0 ? rx / (rx + tx) : 0.9;
+  H.v4Ratio = (v4 + v6) > 0 ? v4 / (v4 + v6) : 0.97;
+  H.ipMap = ipMap;
 }
 
 function loadPeriodData(period) {
@@ -403,6 +495,7 @@ function loadPeriodData(period) {
 
 function computeModel() {
   const isToday = H.period === 'today';
+  const isRange = isRangePeriod(H.period);
   const src = H.data || { columns: [], data: [] };
   const col = {};
   (src.columns || []).forEach(function(c, i) { col[c] = i; });
@@ -428,32 +521,80 @@ function computeModel() {
   const macs = {};
   const protos = {};
   const rows = Array.isArray(src.data) ? src.data : [];
+  let rangeConns = 0, rangeHasFamily = false;
 
-  for (const row of rows) {
-    const mac = String(row[col.mac] || '').toUpperCase();
-    if (!mac || mac === '00:00:00:00:00:00')
-      continue;
-    const fam = Number(row[col.family]) || 4;
-    const rx = Number(row[col.rx_bytes]) || 0;
-    const tx = Number(row[col.tx_bytes]) || 0;
-    const conns = Number(row[col.conns]) || 0;
-    const ip = String(row[col.ip] || '');
-    const l7 = row[col.layer7];
-    const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '其他' : String(l7);
+  if (isRange) {
+    /* 最近 N 天：由 daily-history 逐日明细聚合
+     * breakdown: [mac, bytes, conns, v4, v6]；protocols: [name, bytes, conns] */
+    const n = RANGE_DAYS[H.period];
+    const startD = new Date();
+    startD.setHours(0, 0, 0, 0);
+    startD.setDate(startD.getDate() - (n - 1));
+    const startStr = ymd(startD);
+    const allDays = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days : [];
+    for (const d of allDays) {
+      if (!d || !d.date || d.date < startStr || d.date > today)
+        continue;
+      if (d.conns !== null && d.conns !== undefined)
+        rangeConns += Number(d.conns) || 0;
+      if (Array.isArray(d.breakdown)) {
+        for (const x of d.breakdown) {
+          if (!Array.isArray(x)) continue;
+          const mac = String(x[0] || '').toUpperCase();
+          if (!mac || mac === '00:00:00:00:00:00') continue;
+          const bytes = Number(x[1]) || 0;
+          const cn = Number(x[2]) || 0;
+          const b4 = x.length > 3 ? Number(x[3]) || 0 : 0;
+          const b6 = x.length > 4 ? Number(x[4]) || 0 : 0;
+          if (x.length > 3) rangeHasFamily = true;
+          if (!macs[mac])
+            macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
+          const m = macs[mac];
+          m.rx += bytes;
+          m.conns += cn;
+          m.v4 += b4;
+          m.v6 += b6;
+          if (bytes > m.ipBytes) { m.ipBytes = bytes; m.ip = H.ipMap[mac] || ''; }
+        }
+      }
+      if (Array.isArray(d.protocols)) {
+        for (const p of d.protocols) {
+          if (!Array.isArray(p) || !p[0]) continue;
+          const name = (p[0] === 'other' || p[0] === '') ? '其他' : String(p[0]);
+          if (!protos[name])
+            protos[name] = { name: name, bytes: 0, conns: 0 };
+          protos[name].bytes += Number(p[1]) || 0;
+          protos[name].conns += Number(p[2]) || 0;
+        }
+      }
+    }
+  } else {
+    for (const row of rows) {
+      const mac = String(row[col.mac] || '').toUpperCase();
+      if (!mac || mac === '00:00:00:00:00:00')
+        continue;
+      const fam = Number(row[col.family]) || 4;
+      const rx = Number(row[col.rx_bytes]) || 0;
+      const tx = Number(row[col.tx_bytes]) || 0;
+      const conns = Number(row[col.conns]) || 0;
+      const ip = String(row[col.ip] || '');
+      const l7 = row[col.layer7];
+      const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '其他' : String(l7);
 
-    if (!macs[mac])
-      macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
-    const m = macs[mac];
-    m.rx += rx;
-    m.tx += tx;
-    m.conns += conns;
-    if (fam === 6) m.v6 += rx + tx; else m.v4 += rx + tx;
-    if (rx + tx > m.ipBytes) { m.ipBytes = rx + tx; m.ip = ip; }
+      if (!macs[mac])
+        macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
+      const m = macs[mac];
+      m.rx += rx;
+      m.tx += tx;
+      m.conns += conns;
+      if (fam === 6) m.v6 += rx + tx; else m.v4 += rx + tx;
+      if (rx + tx > m.ipBytes) { m.ipBytes = rx + tx; m.ip = ip; }
 
-    if (!protos[proto])
-      protos[proto] = { name: proto, bytes: 0, conns: 0 };
-    protos[proto].bytes += rx + tx;
-    protos[proto].conns += conns;
+      if (!protos[proto])
+        protos[proto] = { name: proto, bytes: 0, conns: 0 };
+      protos[proto].bytes += rx + tx;
+      protos[proto].conns += conns;
+    }
   }
 
   let totalRaw = 0, totalToday = 0;
@@ -478,6 +619,20 @@ function computeModel() {
         m.v6T = m.v6 * f;
       }
       m.connsT = scaled(m.conns, baseConns[mac]);
+    } else if (isRange) {
+      m.total = m.raw;
+      const dr = H.downRatio >= 0 && H.downRatio <= 1 ? H.downRatio : 0.9;
+      m.rxT = m.raw * dr;
+      m.txT = m.raw * (1 - dr);
+      if (rangeHasFamily) {
+        m.v4T = m.v4;
+        m.v6T = m.v6;
+      } else {
+        const vr = H.v4Ratio >= 0 && H.v4Ratio <= 1 ? H.v4Ratio : 0.97;
+        m.v4T = m.raw * vr;
+        m.v6T = m.raw * (1 - vr);
+      }
+      m.connsT = m.conns;
     } else {
       m.total = m.raw;
       m.rxT = m.rx;
@@ -493,6 +648,8 @@ function computeModel() {
     v6 += m.v6T;
     conns += m.connsT;
   }
+  if (isRange && conns <= 0 && rangeConns > 0)
+    conns = rangeConns;
 
   /* 协议排行：今日按整体今日/原始比例缩放流量 */
   const factor = totalRaw > 0 ? totalToday / totalRaw : 0;
@@ -524,6 +681,11 @@ function computeModel() {
   if (isToday) {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
+    periodStart = d.getTime() / 1000;
+  } else if (isRange) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - (RANGE_DAYS[H.period] - 1));
     periodStart = d.getTime() / 1000;
   } else {
     periodStart = new Date(H.period + 'T00:00:00').getTime() / 1000;
@@ -615,7 +777,10 @@ function computeModel() {
 
   return {
     isToday: isToday,
+    isRange: isRange,
     period: H.period,
+    periodLabel: periodLabel(H.period),
+    totalLabel: isToday ? '今日总流量' : (isRange ? periodLabel(H.period) + '总流量' : '周期总流量'),
     now: now,
     updated: updated,
     periodSecs: periodSecs,
@@ -667,18 +832,114 @@ function rankRow(o) {
   '</div>';
 }
 
-function moreBtn(card, list, expanded) {
+function moreBtn(card, list) {
   if (list.length <= TOP_N)
     return '';
-  return '<button type="button" class="nd-more" data-act="more" data-card="' + card + '">' +
-    (expanded ? '收起' : '显示更多') + '</button>';
+  return '<button type="button" class="nd-more" data-act="more" data-card="' + card + '">显示更多</button>';
+}
+
+function clientRows(list, m) {
+  let html = '';
+  for (const it of list) {
+    const ratio = m.stats.total > 0 ? it.total / m.stats.total : 0;
+    html += rankRow({
+      icon: ICON_CLIENT,
+      title: it.ip || it.mac,
+      sub: it.name || '未知设备',
+      num: fmtBytes(it.total),
+      pct: pctStr(ratio),
+      bar: ratio * 100,
+      tip: clientTip(it, m)
+    });
+  }
+  return html;
+}
+
+function protoRows(list, m) {
+  const totalProto = m.protoList.reduce(function(n, p) { return n + p.bytes; }, 0);
+  let html = '';
+  for (const it of list) {
+    const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
+    const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
+    const tip = '<h4>协议详情</h4>' +
+      '<p>协议：' + esc(it.name) + '</p>' +
+      '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
+      '<p>连接数：' + fmtInt(it.conns) + '</p>';
+    html += '<div class="nd-row">' +
+      '<span class="nd-proto-ico" style="background:' + protoColor(it.name) + '">' + badge + '</span>' +
+      '<div class="nd-main">' +
+        '<div class="nd-rtitle">' + esc(it.name) + '</div>' +
+        '<div class="nd-rsub">' + fmtInt(it.conns) + ' 次连接</div>' +
+      '</div>' +
+      '<span class="nd-num">' + fmtBytes(it.bytes) + '<em>(' + pctStr(ratio) + ')</em></span>' +
+      '<span class="nd-bar"><i style="width:' + (ratio * 100).toFixed(1) + '%"></i></span>' +
+      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+      '<div class="nd-tip">' + tip + '</div>' +
+    '</div>';
+  }
+  return html;
+}
+
+function connRows(list, m) {
+  const totalConns = m.connList.reduce(function(n, c) { return n + c.conns; }, 0);
+  let html = '';
+  for (const it of list) {
+    const ratio = totalConns > 0 ? it.conns / totalConns : 0;
+    html += rankRow({
+      icon: ICON_LINK,
+      title: it.ip || it.mac,
+      sub: it.name || '未知设备',
+      num: fmtInt(it.conns),
+      pct: pctStr(ratio),
+      bar: ratio * 100,
+      tip: clientTip(it, m)
+    });
+  }
+  return html;
+}
+
+function activeRows(list, m) {
+  let html = '';
+  for (const it of list) {
+    const title = it.name || it.ip || it.mac;
+    const sub = it.name ? (it.ip || it.mac) : '';
+    html += '<div class="nd-row">' +
+      '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
+      '<div class="nd-main">' +
+        '<div class="nd-rtitle">' + esc(title) + '</div>' +
+        (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
+      '</div>' +
+      '<span class="nd-num">' + esc(fmtAgo(it.lastSeen, m.now)) +
+        '<em class="' + (it.online ? 'nd-online' : 'nd-offline') + '">' + (it.online ? '在线' : '离线') + '</em></span>' +
+      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+    '</div>';
+  }
+  return html;
+}
+
+function rateRows(list, m) {
+  let html = '';
+  for (const it of list) {
+    const title = it.name || it.ip || it.mac;
+    const sub = it.name ? (it.ip || it.mac) : '';
+    html += '<div class="nd-row">' +
+      '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
+      '<div class="nd-main">' +
+        '<div class="nd-rtitle">' + esc(title) + '</div>' +
+        (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
+      '</div>' +
+      '<span class="nd-num">' + esc(fmtRate(it.rate)) + '</span>' +
+      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+    '</div>';
+  }
+  return html;
 }
 
 function renderKpis(m) {
   const s = m.stats;
   const totalP = fmtParts(s.total);
   const items = [
-    { key: 'total', label: m.isToday ? '今日总流量' : '周期总流量', num: totalP.num, unit: totalP.unit, pct: '',
+    { key: 'total', label: m.totalLabel, num: totalP.num, unit: totalP.unit, pct: '',
       pctCls: '', color: '#6b7280', labelCls: 'nd-c-dark', vals: m.spark.total },
     { key: 'v4', label: 'IPv4 流量', num: fmtParts(s.v4).num, unit: fmtParts(s.v4).unit,
       pct: pctStr(s.total > 0 ? s.v4 / s.total : 0), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
@@ -739,156 +1000,114 @@ function renderTotalCard(m) {
 }
 
 function renderClientsCard(m) {
-  const expanded = !!H.expanded.clients;
-  const list = expanded ? m.clientList.slice(0, MAX_ROWS) : m.clientList.slice(0, TOP_N);
+  const list = m.clientList.slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">客户端排行</h3>' +
     '<div class="nd-rank-head"><span>客户端</span><span>流量</span></div>';
-  if (!list.length) {
-    html += '<div class="nd-empty">暂无客户端流量数据</div>';
-  } else {
-    for (const it of list) {
-      const ratio = m.stats.total > 0 ? it.total / m.stats.total : 0;
-      html += rankRow({
-        icon: ICON_CLIENT,
-        title: it.ip || it.mac,
-        sub: it.name || '未知设备',
-        num: fmtBytes(it.total),
-        pct: pctStr(ratio),
-        bar: ratio * 100,
-        tip: clientTip(it, m)
-      });
-    }
-  }
-  html += moreBtn('clients', m.clientList, expanded) + '</div>';
+  html += list.length ? clientRows(list, m) : '<div class="nd-empty">暂无客户端流量数据</div>';
+  html += moreBtn('clients', m.clientList) + '</div>';
   return html;
 }
 
 function renderProtoCard(m) {
-  const expanded = !!H.expanded.proto;
-  const list = expanded ? m.protoList.slice(0, MAX_ROWS) : m.protoList.slice(0, TOP_N);
-  const totalProto = m.protoList.reduce(function(n, p) { return n + p.bytes; }, 0);
+  const list = m.protoList.slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">应用层协议排行</h3>' +
     '<div class="nd-rank-head"><span>协议</span><span>流量</span></div>';
-  if (!list.length) {
-    html += '<div class="nd-empty">暂无协议统计数据</div>';
-  } else {
-    for (const it of list) {
-      const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
-      const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
-      const tip = '<h4>协议详情</h4>' +
-        '<p>协议：' + esc(it.name) + '</p>' +
-        '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
-        '<p>连接数：' + fmtInt(it.conns) + '</p>';
-      html += '<div class="nd-row">' +
-        '<span class="nd-proto-ico" style="background:' + protoColor(it.name) + '">' + badge + '</span>' +
-        '<div class="nd-main">' +
-          '<div class="nd-rtitle">' + esc(it.name) + '</div>' +
-          '<div class="nd-rsub">' + fmtInt(it.conns) + ' 次连接</div>' +
-        '</div>' +
-        '<span class="nd-num">' + fmtBytes(it.bytes) + '<em>(' + pctStr(ratio) + ')</em></span>' +
-        '<span class="nd-bar"><i style="width:' + (ratio * 100).toFixed(1) + '%"></i></span>' +
-        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
-        '<div class="nd-tip">' + tip + '</div>' +
-      '</div>';
-    }
-  }
-  html += moreBtn('proto', m.protoList, expanded) + '</div>';
+  html += list.length ? protoRows(list, m) : '<div class="nd-empty">暂无协议统计数据</div>';
+  html += moreBtn('proto', m.protoList) + '</div>';
   return html;
 }
 
 function renderConnCard(m) {
-  const expanded = !!H.expanded.conn;
-  const list = expanded ? m.connList.slice(0, MAX_ROWS) : m.connList.slice(0, TOP_N);
-  const totalConns = m.connList.reduce(function(n, c) { return n + c.conns; }, 0);
+  const list = m.connList.slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">连接数排行</h3>' +
     '<div class="nd-rank-head"><span>客户端</span><span>连接数</span></div>';
-  if (!list.length) {
-    html += '<div class="nd-empty">暂无连接数据</div>';
-  } else {
-    for (const it of list) {
-      const ratio = totalConns > 0 ? it.conns / totalConns : 0;
-      html += rankRow({
-        icon: ICON_LINK,
-        title: it.ip || it.mac,
-        sub: it.name || '未知设备',
-        num: fmtInt(it.conns),
-        pct: pctStr(ratio),
-        bar: ratio * 100,
-        tip: clientTip(it, m)
-      });
-    }
-  }
-  html += moreBtn('conn', m.connList, expanded) + '</div>';
+  html += list.length ? connRows(list, m) : '<div class="nd-empty">暂无连接数据</div>';
+  html += moreBtn('conn', m.connList) + '</div>';
   return html;
 }
 
 function renderActiveCard(m) {
-  const expanded = !!H.expanded.active;
-  const list = expanded ? m.activeList.slice(0, MAX_ROWS) : m.activeList.slice(0, TOP_N);
+  const list = m.activeList.slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">最近活跃客户端</h3>' +
     '<div class="nd-rank-head"><span>客户端</span><span>最后在线</span></div>';
-  if (!list.length) {
-    html += '<div class="nd-empty">暂无活跃记录</div>';
-  } else {
-    for (const it of list) {
-      const title = it.name || it.ip || it.mac;
-      const sub = it.name ? (it.ip || it.mac) : '';
-      html += '<div class="nd-row">' +
-        '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
-        '<div class="nd-main">' +
-          '<div class="nd-rtitle">' + esc(title) + '</div>' +
-          (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
-        '</div>' +
-        '<span class="nd-num">' + esc(fmtAgo(it.lastSeen, m.now)) +
-          '<em class="' + (it.online ? 'nd-online' : 'nd-offline') + '">' + (it.online ? '在线' : '离线') + '</em></span>' +
-        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
-      '</div>';
-    }
-  }
-  html += moreBtn('active', m.activeList, expanded) + '</div>';
+  html += list.length ? activeRows(list, m) : '<div class="nd-empty">暂无活跃记录</div>';
+  html += moreBtn('active', m.activeList) + '</div>';
   return html;
 }
 
 function renderRateCard(m) {
-  const expanded = !!H.expanded.rate;
-  const list = expanded ? m.rateList.slice(0, MAX_ROWS) : m.rateList.slice(0, TOP_N);
+  const list = m.rateList.slice(0, TOP_N);
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">客户端平均速率</h3>' +
     '<div class="nd-rank-head"><span>客户端</span><span>平均速率</span></div>';
-  if (!list.length) {
-    html += '<div class="nd-empty">暂无速率数据</div>';
-  } else {
-    for (const it of list) {
-      const title = it.name || it.ip || it.mac;
-      const sub = it.name ? (it.ip || it.mac) : '';
-      html += '<div class="nd-row">' +
-        '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
-        '<div class="nd-main">' +
-          '<div class="nd-rtitle">' + esc(title) + '</div>' +
-          (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
-        '</div>' +
-        '<span class="nd-num">' + esc(fmtRate(it.rate)) + '</span>' +
-        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
-      '</div>';
-    }
-  }
-  html += moreBtn('rate', m.rateList, expanded) + '</div>';
+  html += list.length ? rateRows(list, m) : '<div class="nd-empty">暂无速率数据</div>';
+  html += moreBtn('rate', m.rateList) + '</div>';
   return html;
+}
+
+/* ---------- 显示更多：弹窗 ---------- */
+
+const MORE_CARDS = {
+  clients: { title: '客户端排行', head: [ '客户端', '流量' ] },
+  proto:   { title: '应用层协议排行', head: [ '协议', '流量' ] },
+  conn:    { title: '连接数排行', head: [ '客户端', '连接数' ] },
+  active:  { title: '最近活跃客户端', head: [ '客户端', '最后在线' ] },
+  rate:    { title: '客户端平均速率', head: [ '客户端', '平均速率' ] }
+};
+
+function openMoreModal(card) {
+  const m = H.model;
+  const meta = MORE_CARDS[card];
+  if (!m || !meta)
+    return;
+  let rows = '', total = 0;
+  if (card === 'clients') {
+    total = m.clientList.length;
+    rows = clientRows(m.clientList.slice(0, MAX_ROWS), m);
+  } else if (card === 'proto') {
+    total = m.protoList.length;
+    rows = protoRows(m.protoList.slice(0, MAX_ROWS), m);
+  } else if (card === 'conn') {
+    total = m.connList.length;
+    rows = connRows(m.connList.slice(0, MAX_ROWS), m);
+  } else if (card === 'active') {
+    total = m.activeList.length;
+    rows = activeRows(m.activeList.slice(0, MAX_ROWS), m);
+  } else if (card === 'rate') {
+    total = m.rateList.length;
+    rows = rateRows(m.rateList.slice(0, MAX_ROWS), m);
+  }
+
+  const wrap = E('div', { 'class': 'nd-page nd-modal-page' });
+  wrap.innerHTML =
+    '<div class="nd-rank-head nd-modal-head"><span>' + esc(meta.head[0]) + '</span><span>' + esc(meta.head[1]) + '</span></div>' +
+    '<div class="nd-modal-list">' + (rows || '<div class="nd-empty">暂无数据</div>') + '</div>';
+
+  ui.showModal(meta.title + '（共 ' + total + ' 项）', [
+    wrap,
+    E('div', { 'class': 'right', 'style': 'margin-top:14px' }, [
+      E('button', { 'class': 'btn', 'data-modal-cancel': true, 'click': ui.hideModal }, '关闭')
+    ])
+  ]);
 }
 
 function renderPage() {
   if (!rootEl)
     return;
   const m = computeModel();
-  const s = m.stats;
+  H.model = m;
 
-  let periodOpts = '<option value="today"' + (H.period === 'today' ? ' selected' : '') + '>今日</option>';
-  for (const p of H.periods) {
-    periodOpts += '<option value="' + esc(p) + '"' + (H.period === p ? ' selected' : '') + '>' + esc(p) + ' 起</option>';
+  let ddItems = '';
+  for (const o of periodOptions()) {
+    const on = H.period === o.value;
+    ddItems += '<button type="button" class="nd-dd-item' + (on ? ' on' : '') + '" data-act="period" data-period="' + esc(o.value) + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '">' +
+      '<span class="nd-dd-mark">' + (on ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
+      '<span class="nd-dd-text">' + esc(o.label) + '</span>' +
+    '</button>';
   }
 
   const html =
@@ -905,9 +1124,14 @@ function renderPage() {
           '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/backup') + '">备份</a>' +
         '</div>' +
       '</div>' +
-      '<div class="nd-head-right">' +
-        '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
-        '<select class="nd-period" id="nd-period">' + periodOpts + '</select>' +
+    '</div>' +
+    '<div class="nd-toolbar">' +
+      '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
+      '<div class="nd-dd" id="nd-dd">' +
+        '<button type="button" class="nd-dd-btn" data-act="dd-toggle" aria-haspopup="listbox" aria-expanded="false">' +
+          '<span>' + esc(periodLabel(H.period)) + '</span>' + ICON_CHEVRON +
+        '</button>' +
+        '<div class="nd-dd-menu" id="nd-dd-menu" role="listbox" hidden>' + ddItems + '</div>' +
       '</div>' +
     '</div>' +
     renderKpis(m) +
@@ -936,7 +1160,7 @@ function reloadData() {
   H.refreshing = true;
   setLoading(true);
   return loadAll().then(function() {
-    if (H.period !== 'today')
+    if (H.period !== 'today' && !isRangePeriod(H.period))
       return loadPeriodData(H.period);
   }).then(function() {
     H.refreshing = false;
@@ -987,6 +1211,41 @@ function doReset() {
   });
 }
 
+function closePopups() {
+  const menu = document.getElementById('nd-menu');
+  if (menu) menu.hidden = true;
+  const dd = document.getElementById('nd-dd');
+  if (dd) {
+    dd.classList.remove('open');
+    const dm = document.getElementById('nd-dd-menu');
+    if (dm) dm.hidden = true;
+    const btn = dd.querySelector('.nd-dd-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function selectPeriod(p) {
+  closePopups();
+  if (!p || p === H.period)
+    return;
+  H.period = p;
+  /* 多日区间使用 daily-history 聚合，无需重新请求下载明细 */
+  if (isRangePeriod(p)) {
+    renderPage();
+    return;
+  }
+  setLoading(true);
+  loadPeriodData(p).then(function() {
+    if (p === 'today')
+      computeRatios(H.data);
+    setLoading(false);
+    renderPage();
+  }).catch(function(err) {
+    setLoading(false);
+    ui.addNotification(null, E('p', '切换统计周期失败：' + esc(err && err.message || err)));
+  });
+}
+
 function onRootClick(ev) {
   const t = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
   if (!t)
@@ -1002,34 +1261,35 @@ function onRootClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     const menu = document.getElementById('nd-menu');
-    if (menu) menu.hidden = !menu.hidden;
+    const willOpen = menu && menu.hidden;
+    closePopups();
+    if (menu && willOpen) menu.hidden = false;
   } else if (act === 'reset') {
     ev.preventDefault();
     ev.stopPropagation();
     doReset();
   } else if (act === 'more') {
     ev.preventDefault();
-    const card = t.getAttribute('data-card');
-    H.expanded[card] = !H.expanded[card];
-    renderPage();
-  }
-}
-
-function onRootChange(ev) {
-  if (ev.target && ev.target.id === 'nd-period') {
-    const p = ev.target.value;
-    if (p === H.period)
+    openMoreModal(t.getAttribute('data-card'));
+  } else if (act === 'dd-toggle') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const dd = document.getElementById('nd-dd');
+    const dm = document.getElementById('nd-dd-menu');
+    if (!dd || !dm)
       return;
-    H.period = p;
-    H.expanded = {};
-    setLoading(true);
-    loadPeriodData(p).then(function() {
-      setLoading(false);
-      renderPage();
-    }).catch(function(err) {
-      setLoading(false);
-      ui.addNotification(null, E('p', '切换统计周期失败：' + esc(err && err.message || err)));
-    });
+    const willOpen = dm.hidden;
+    closePopups();
+    if (willOpen) {
+      dd.classList.add('open');
+      dm.hidden = false;
+      const btn = dd.querySelector('.nd-dd-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
+  } else if (act === 'period') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    selectPeriod(t.getAttribute('data-period'));
   }
 }
 
@@ -1047,12 +1307,12 @@ return view.extend({
     }
     rootEl = E('div', { 'class': 'nd-page', 'id': 'nd-root' });
     rootEl.addEventListener('click', onRootClick);
-    rootEl.addEventListener('change', onRootChange);
     if (!menuBound) {
       menuBound = true;
-      document.addEventListener('click', function() {
-        const menu = document.getElementById('nd-menu');
-        if (menu) menu.hidden = true;
+      document.addEventListener('click', function(ev) {
+        if (ev.target && ev.target.closest && ev.target.closest('#nd-dd, #nd-menu'))
+          return;
+        closePopups();
       });
     }
     renderPage();
