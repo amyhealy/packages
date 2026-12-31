@@ -2515,28 +2515,6 @@ return view.extend({
 			});
 		}
 
-		/* 「流量汇总」独立页签（排在「流量分布」之前）：
-		 * 首次渲染时如果页签被隐藏（clientWidth 为 0），宽度会按最小槽位回退；
-		 * 切回该页签后按实际宽度重绘一次。 */
-		const summaryPane = E('div', {
-			'class': 'cbi-section',
-			'data-tab': 'summary',
-			'data-tab-title': _('信息汇总')
-		}, [
-			E('div', { 'class': 'daily-summary', 'id': 'daily-summary' })
-		]);
-
-		summaryPane.addEventListener('cbi-tab-active', L.bind(function(ev) {
-			if (!ev.detail || ev.detail.tab !== 'summary')
-				return;
-
-			const root = document.getElementById('daily-summary');
-
-			if (root && root._renderedWidth !== undefined &&
-			    root._renderedWidth !== root.clientWidth && root.clientWidth > 0)
-				this.renderDailyChart();
-		}, this));
-
 		const node = E([], [
 			E('link', { 'rel': 'stylesheet', 'href': L.resource('view/nlbw.css') }),
 			E('script', {
@@ -2549,7 +2527,6 @@ return view.extend({
 			this.renderPeriods(),
 
 			E('div', [
-				summaryPane,
 				E('div', { 'class': 'cbi-section', 'data-tab': 'traffic', 'data-tab-title': _('Traffic Distribution') }, [
 					E('table', { 'class': 'table', 'id': 'host-data' }, [
 						E('tr', { 'class': 'tr table-titles' }, [
