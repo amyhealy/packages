@@ -14,7 +14,7 @@
 const ACTION = '/usr/libexec/nlbwmon-action';
 const ONLINE_WINDOW = 300;   /* 5 分钟内活跃视为在线 */
 const TOP_N = 5;
-const MAX_ROWS = 100;
+const MAX_ROWS = 50;
 const RANGE_DAYS = { '3d': 3, '7d': 7, '30d': 30 };   /* 最近 N 天（含今天） */
 
 const CSS = `
@@ -243,8 +243,6 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-num { font-size: 14px; color: var(--nd-text); white-space: nowrap; text-align: right; }
 .nd-num em { font-style: normal; font-size: 14px; color: var(--nd-sub); margin-left: 4px; }
 .nd-row .nd-bar { width: 40px; }
-.nd-rowdots { width: 16px; height: 18px; flex: none; color: var(--nd-sub); display: inline-flex; align-items: center; justify-content: center; }
-.nd-rowdots svg { width: 13px; height: 13px; }
 .nd-proto-ico {
   width: 18px; height: 18px; border-radius: 5px; flex: none; display: inline-flex; align-items: center;
   justify-content: center; font-size: 9px; font-weight: 700; color: #fff; letter-spacing: -.2px;
@@ -252,11 +250,50 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-tip {
   position: absolute; z-index: 60; left: 12px; top: 44px; background: var(--nd-menu-bg);
   border-radius: 8px; padding: 10px 14px 11px; box-shadow: var(--nd-menu-shadow);
-  min-width: 210px; display: none; pointer-events: none;
+  min-width: 210px; display: none !important; pointer-events: none;
 }
-.nd-row:hover .nd-tip { display: block; }
 .nd-tip h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--nd-text); }
 .nd-tip p { margin: 0; font-size: 12px; color: var(--nd-sub); line-height: 1.65; white-space: nowrap; }
+
+/* 排行卡片内部滚动：默认显示 5 条，滚轮最多查看 50 条 */
+.nd-list { max-height: 240px; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #cfd4da transparent; }
+.nd-list::-webkit-scrollbar { width: 6px; height: 6px; }
+.nd-list::-webkit-scrollbar-thumb { background: #cfd4da; border-radius: 3px; }
+.nd-list::-webkit-scrollbar-track { background: transparent; }
+.nd-list::-webkit-scrollbar-button { display: none; }
+.nd-modal-list::-webkit-scrollbar { width: 6px; }
+.nd-modal-list::-webkit-scrollbar-thumb { background: #cfd4da; border-radius: 3px; }
+.nd-modal-list::-webkit-scrollbar-track { background: transparent; }
+
+/* 行悬停详情浮层（挂在 body 上，不被滚动容器裁剪） */
+.nd-tip-float {
+  position: fixed; z-index: 100000; display: none; pointer-events: none;
+  background: #ffffff; color: #3d3d3d; border-radius: 8px; padding: 10px 14px 11px;
+  box-shadow: 0 10px 28px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.06);
+  font-family: 'Rubik', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.nd-tip-float h4 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: #3d3d3d; }
+.nd-tip-float p { margin: 0; font-size: 12px; color: #5b5b5b; line-height: 1.65; white-space: nowrap; }
+@media (prefers-color-scheme: dark) {
+  .nd-tip-float { background: #23272e; color: #e7eaf0; box-shadow: 0 10px 28px rgba(0,0,0,.5); }
+  .nd-tip-float h4 { color: #e7eaf0; }
+  .nd-tip-float p { color: #8a919c; }
+}
+body.dark .nd-tip-float, [data-theme="dark"] .nd-tip-float { background: #23272e; color: #e7eaf0; box-shadow: 0 10px 28px rgba(0,0,0,.5); }
+body.dark .nd-tip-float h4, [data-theme="dark"] .nd-tip-float h4 { color: #e7eaf0; }
+body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c; }
+
+/* 客户端排行弹窗：增加 IPv4/IPv6/上行/下行 四列 */
+.modal:has(.nd-modal-clients) { width: min(900px, 94vw) !important; max-width: min(900px, 94vw) !important; }
+.nd-mhead-grid { display: grid !important; grid-template-columns: minmax(150px, 1.7fr) repeat(5, minmax(76px, 1fr)); gap: 8px; align-items: center; }
+.nd-mhead-grid > span:not(:first-child) { text-align: right; }
+.nd-mrow {
+  display: grid !important; grid-template-columns: minmax(150px, 1.7fr) repeat(5, minmax(76px, 1fr));
+  gap: 8px; align-items: center; min-height: 48px; padding: 2px 4px; border-radius: 6px;
+}
+.nd-mrow:hover { background: var(--nd-row-hover); }
+.nd-mcell { font-size: 13px; color: var(--nd-text); text-align: right; white-space: nowrap; }
+.nd-mcell.nd-mcell-main { text-align: left; min-width: 0; }
 
 .nd-more { margin: 6px 0 0 2px; font-size: 14px; line-height: 20px; color: var(--nd-green); background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
 .nd-more:hover { text-decoration: underline; }
@@ -815,6 +852,8 @@ function computeModel() {
         total: 0,
         rx: 0,
         tx: 0,
+        v4: 0,
+        v6: 0,
         conns: 0,
         lastSeen: 0,
         online: false
@@ -831,6 +870,8 @@ function computeModel() {
     c.total += m.total;
     c.rx += m.rxT;
     c.tx += m.txT;
+    c.v4 += m.v4T;
+    c.v6 += m.v6T;
     c.conns += m.connsT;
     if (ts > c.lastSeen)
       c.lastSeen = ts;
@@ -1054,7 +1095,6 @@ function rankRow(o) {
     '</div>' +
     '<span class="nd-num">' + o.num + '<em>(' + o.pct + ')</em></span>' +
     '<span class="nd-bar"><i style="width:' + Math.max(0, Math.min(100, o.bar)).toFixed(1) + '%"></i></span>' +
-    '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
     (o.tip ? '<div class="nd-tip">' + o.tip + '</div>' : '') +
   '</div>';
 }
@@ -1147,6 +1187,25 @@ function clientRows(list, m) {
   return html;
 }
 
+function clientModalRows(list, m) {
+  let html = '';
+  for (const it of list) {
+    html += '<div class="nd-row nd-mrow">' +
+      '<div class="nd-main">' +
+        '<div class="nd-rtitle">' + esc(it.ip || it.mac) + '</div>' +
+        '<div class="nd-rsub">' + esc(it.name || '未知设备') + '</div>' +
+      '</div>' +
+      '<span class="nd-mcell">' + fmtBytes(it.total) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.v4 || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.v6 || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.tx || 0) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.rx || 0) + '</span>' +
+      '<div class="nd-tip">' + clientTip(it, m) + '</div>' +
+    '</div>';
+  }
+  return html;
+}
+
 function protoRows(list, m) {
   const totalProto = m.protoList.reduce(function(n, p) { return n + p.bytes; }, 0);
   let html = '';
@@ -1165,7 +1224,6 @@ function protoRows(list, m) {
       '</div>' +
       '<span class="nd-num">' + fmtBytes(it.bytes) + '<em>(' + pctStr(ratio) + ')</em></span>' +
       '<span class="nd-bar"><i style="width:' + (ratio * 100).toFixed(1) + '%"></i></span>' +
-      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
       '<div class="nd-tip">' + tip + '</div>' +
     '</div>';
   }
@@ -1203,7 +1261,6 @@ function activeRows(list, m) {
       '</div>' +
       '<span class="nd-num">' + esc(fmtAgo(it.lastSeen, m.now)) +
         '<em class="' + (it.online ? 'nd-online' : 'nd-offline') + '">' + (it.online ? '在线' : '离线') + '</em></span>' +
-      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
     '</div>';
   }
   return html;
@@ -1221,7 +1278,6 @@ function rateRows(list, m) {
         (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
       '</div>' +
       '<span class="nd-num">' + esc(fmtRate(it.rate)) + '</span>' +
-      '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
     '</div>';
   }
   return html;
@@ -1293,52 +1349,62 @@ function renderTotalCard(m) {
 }
 
 function renderClientsCard(m) {
-  const list = sortedList('clients', m.clientList).slice(0, TOP_N);
+  const all = sortedList('clients', m.clientList);
+  const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('clients', '客户端排行') +
     rankHead('clients', 'name', '客户端', 'total', '流量');
-  html += list.length ? clientRows(list, m) : '<div class="nd-empty">暂无客户端流量数据</div>';
-  html += moreBtn('clients', m.clientList) + '</div>';
+  html += list.length ? '<div class="nd-list" data-list="clients">' + clientRows(list, m) + '</div>'
+    : '<div class="nd-empty">暂无客户端流量数据</div>';
+  html += moreBtn('clients', all) + '</div>';
   return html;
 }
 
 function renderProtoCard(m) {
-  const list = sortedList('proto', m.protoList).slice(0, TOP_N);
+  const all = sortedList('proto', m.protoList);
+  const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('proto', '应用层协议排行') +
     rankHead('proto', 'name', '协议', 'bytes', '流量');
-  html += list.length ? protoRows(list, m) : '<div class="nd-empty">暂无协议统计数据</div>';
-  html += moreBtn('proto', m.protoList) + '</div>';
+  html += list.length ? '<div class="nd-list" data-list="proto">' + protoRows(list, m) + '</div>'
+    : '<div class="nd-empty">暂无协议统计数据</div>';
+  html += moreBtn('proto', all) + '</div>';
   return html;
 }
 
 function renderConnCard(m) {
-  const list = sortedList('conn', m.connList).slice(0, TOP_N);
+  const all = sortedList('conn', m.connList);
+  const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('conn', '连接数排行') +
     rankHead('conn', 'name', '客户端', 'conns', '连接数');
-  html += list.length ? connRows(list, m) : '<div class="nd-empty">暂无连接数据</div>';
-  html += moreBtn('conn', m.connList) + '</div>';
+  html += list.length ? '<div class="nd-list" data-list="conn">' + connRows(list, m) + '</div>'
+    : '<div class="nd-empty">暂无连接数据</div>';
+  html += moreBtn('conn', all) + '</div>';
   return html;
 }
 
 function renderActiveCard(m) {
-  const list = sortedList('active', m.activeList).slice(0, TOP_N);
+  const all = sortedList('active', m.activeList);
+  const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('active', '最近活跃客户端') +
     rankHead('active', 'name', '客户端', 'lastSeen', '最后在线');
-  html += list.length ? activeRows(list, m) : '<div class="nd-empty">暂无活跃记录</div>';
-  html += moreBtn('active', m.activeList) + '</div>';
+  html += list.length ? '<div class="nd-list" data-list="active">' + activeRows(list, m) + '</div>'
+    : '<div class="nd-empty">暂无活跃记录</div>';
+  html += moreBtn('active', all) + '</div>';
   return html;
 }
 
 function renderRateCard(m) {
-  const list = sortedList('rate', m.rateList).slice(0, TOP_N);
+  const all = sortedList('rate', m.rateList);
+  const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('rate', '客户端平均速率') +
     rankHead('rate', 'name', '客户端', 'rate', '平均速率');
-  html += list.length ? rateRows(list, m) : '<div class="nd-empty">暂无速率数据</div>';
-  html += moreBtn('rate', m.rateList) + '</div>';
+  html += list.length ? '<div class="nd-list" data-list="rate">' + rateRows(list, m) + '</div>'
+    : '<div class="nd-empty">暂无速率数据</div>';
+  html += moreBtn('rate', all) + '</div>';
   return html;
 }
 
@@ -1357,11 +1423,15 @@ function openMoreModal(card) {
   const meta = MORE_CARDS[card];
   if (!m || !meta)
     return;
-  let rows = '', total = 0;
+  let rows = '', total = 0, headHtml = '';
   if (card === 'clients') {
     const list = sortedList('clients', m.clientList);
     total = list.length;
-    rows = clientRows(list.slice(0, MAX_ROWS), m);
+    rows = clientModalRows(list.slice(0, MAX_ROWS), m);
+    headHtml = '<div class="nd-rank-head nd-modal-head nd-mhead-grid">' +
+      [ '客户端', '流量', 'IPv4流量', 'IPv6流量', '上行流量', '下行流量' ].map(function(h) {
+        return '<span>' + esc(h) + '</span>';
+      }).join('') + '</div>';
   } else if (card === 'proto') {
     const list = sortedList('proto', m.protoList);
     total = list.length;
@@ -1380,9 +1450,12 @@ function openMoreModal(card) {
     rows = rateRows(list.slice(0, MAX_ROWS), m);
   }
 
-  const wrap = E('div', { 'class': 'nd-page nd-modal-page' });
+  if (!headHtml)
+    headHtml = '<div class="nd-rank-head nd-modal-head"><span>' + esc(meta.head[0]) + '</span><span>' + esc(meta.head[1]) + '</span></div>';
+
+  const wrap = E('div', { 'class': 'nd-page nd-modal-page' + (card === 'clients' ? ' nd-modal-clients' : '') });
   wrap.innerHTML =
-    '<div class="nd-rank-head nd-modal-head"><span>' + esc(meta.head[0]) + '</span><span>' + esc(meta.head[1]) + '</span></div>' +
+    headHtml +
     '<div class="nd-modal-list">' + (rows || '<div class="nd-empty">暂无数据</div>') + '</div>';
 
   ui.showModal(meta.title + '（共 ' + total + ' 项）', [
@@ -1391,6 +1464,75 @@ function openMoreModal(card) {
       E('button', { 'class': 'btn', 'data-modal-cancel': true, 'click': ui.hideModal }, '关闭')
     ])
   ]);
+}
+
+/* 行悬停详情浮层：挂在 body 上，避免被卡片/弹窗滚动容器裁剪 */
+let tipEl = null;
+let tipBound = false;
+
+function ensureTipEl() {
+  if (!tipEl || !document.body.contains(tipEl)) {
+    tipEl = document.createElement('div');
+    tipEl.className = 'nd-tip-float';
+    document.body.appendChild(tipEl);
+  }
+  return tipEl;
+}
+
+function hideRowTip() {
+  if (tipEl)
+    tipEl.style.display = 'none';
+}
+
+function showRowTip(row) {
+  const src = row.querySelector('.nd-tip');
+  if (!src) {
+    hideRowTip();
+    return;
+  }
+  const el = ensureTipEl();
+  el.innerHTML = src.innerHTML;
+  el.style.display = 'block';
+  const r = row.getBoundingClientRect();
+  const w = el.offsetWidth || 220;
+  const h = el.offsetHeight || 120;
+  let left = r.left + 12;
+  let top = r.bottom + 4;
+  if (top + h > window.innerHeight - 8)
+    top = Math.max(8, r.top - h - 4);
+  if (left + w > window.innerWidth - 8)
+    left = Math.max(8, window.innerWidth - w - 8);
+  el.style.left = left + 'px';
+  el.style.top = top + 'px';
+}
+
+function bindRowTips() {
+  if (tipBound)
+    return;
+  tipBound = true;
+  document.addEventListener('mouseover', function(ev) {
+    const row = ev.target && ev.target.closest ? ev.target.closest('.nd-row') : null;
+    if (row && row.querySelector('.nd-tip'))
+      showRowTip(row);
+    else
+      hideRowTip();
+  });
+  document.addEventListener('mouseout', function(ev) {
+    const row = ev.target && ev.target.closest ? ev.target.closest('.nd-row') : null;
+    if (!row)
+      return;
+    if (!ev.relatedTarget || !row.contains(ev.relatedTarget))
+      hideRowTip();
+  });
+  document.addEventListener('mousemove', function(ev) {
+    if (tipEl && tipEl.style.display === 'block')
+      return;
+    const row = ev.target && ev.target.closest ? ev.target.closest('.nd-row') : null;
+    if (row && row.querySelector('.nd-tip'))
+      showRowTip(row);
+  });
+  window.addEventListener('scroll', hideRowTip, true);
+  window.addEventListener('resize', hideRowTip);
 }
 
 function renderPage() {
@@ -1698,6 +1840,7 @@ return view.extend({
     rootEl.addEventListener('click', onRootClick);
     rootEl.addEventListener('mousemove', onSparkMove);
     rootEl.addEventListener('mouseleave', hideSparkTips);
+    bindRowTips();
     if (!menuBound) {
       menuBound = true;
       document.addEventListener('click', function(ev) {
