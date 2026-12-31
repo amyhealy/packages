@@ -32,8 +32,8 @@ const CSS = `
   --nd-bar-bg: #e8eaee;
   --nd-bar-fill: #8d949e;
   --nd-row-hover: #f7f8fa;
-  --nd-zebra: #f3f5f8;
-  --nd-row-hl: #e9eef4;
+  --nd-zebra: #e8ecf1;
+  --nd-row-hl: #dbe2ea;
   --nd-divider: #edeff2;
   --nd-menu-bg: #ffffff;
   --nd-menu-shadow: 0 10px 28px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.06);
