@@ -213,7 +213,7 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 }
 .nd-spark-tip .nd-st-date { color: var(--nd-sub); font-size: 12px; margin-right: 6px; }
 .nd-spark-tip .nd-st-val { font-size: 13px; font-weight: 600; color: var(--nd-text); }
-.nd-kpi-label { margin-top: 8px; font-size: 14px; font-weight: 400; line-height: 20px; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-kpi-label { margin-top: 8px; font-size: 16px; font-weight: 400; line-height: 22px; padding-left: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nd-c-dark { color: var(--nd-text); }
 .nd-c-green { color: var(--nd-green); }
 .nd-c-orange { color: var(--nd-orange); }
