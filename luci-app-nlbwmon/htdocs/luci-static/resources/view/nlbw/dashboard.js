@@ -305,10 +305,12 @@ body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c;
 .nd-n3row:hover { background: var(--nd-row-hover); }
 .nd-m3-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .nd-m3-main .nd-proto-ico { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
-/* 客户端排行流量列：点击切换 总流量 / IPv4流量 / IPv6流量 */
+/* 客户端排行流量列：列头直接点击切换升/降序；流量类型切换移到卡片标题右侧下拉 */
 .nd-metric-head { display: inline-flex !important; align-items: center; gap: 3px !important; }
-.nd-metric-caret { display: inline-flex; align-items: center; color: var(--nd-muted); }
-.nd-metric-caret svg { width: 15px; height: 15px; }
+#nd-root .nd-mdd .nd-dd-btn { height: 28px !important; padding: 0 8px 0 10px !important; font-size: 13px !important; gap: 4px !important; border-radius: 7px !important; }
+#nd-root .nd-mdd .nd-dd-btn svg { width: 15px !important; height: 15px !important; }
+.nd-mdd .nd-dd-menu { min-width: 148px !important; top: 34px !important; padding: 4px 0 !important; }
+#nd-root .nd-mdd .nd-dd-item { height: 36px !important; padding: 0 14px !important; font-size: 14px !important; }
 .nd-modal-list-wide .nd-mhead-grid { position: sticky; top: 0; z-index: 60; background: var(--nd-card-bg); padding-top: 2px; padding-bottom: 8px; }
 
 .nd-more { margin: 6px 0 0 2px; font-size: 14px; line-height: 20px; color: var(--nd-green); background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
@@ -1296,9 +1298,10 @@ function rankHead(card, leftKey, leftLabel, rightKey, rightLabel) {
   '</div>';
 }
 
-function cardHead(card, title) {
+function cardHead(card, title, extra) {
   return '<div class="nd-card-head">' +
     '<h3 class="nd-card-title">' + title + '</h3>' +
+    (extra || '') +
   '</div>';
 }
 
@@ -1535,26 +1538,34 @@ function renderTotalCard(m) {
   return html;
 }
 
+/* 客户端排行流量列头：点击直接切换升序/降序，只显示一个方向箭头 */
 function clientMetricHead() {
   const cur = CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total;
   const st = sortState('clients');
   const on = st.key === cur.key;
   const arrow = on ? '<span class="nd-sort-arrow">' + (st.dir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' : '';
-  let menu = '';
+  return '<button type="button" class="nd-sort-head nd-metric-head' + (on ? ' on' : '') + '" data-act="sort-key" data-card="clients" data-key="' + esc(cur.key) + '" title="点击按' + esc(cur.label) + '升序/降序排序">' +
+    esc(cur.label) + arrow +
+  '</button>';
+}
+
+/* 客户端排行流量类型切换（卡片标题右侧下拉）：总流量 / IPv4流量 / IPv6流量 */
+function clientMetricDd() {
+  const cur = CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total;
+  let items = '';
   for (const k in CLIENT_METRICS) {
     const mm = CLIENT_METRICS[k];
-    menu += '<button type="button" class="nd-sort-item' + (k === cur.key ? ' on' : '') + '" data-act="client-metric-pick" data-metric="' + k + '">' +
-      '<span class="nd-dd-mark">' + (k === cur.key ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
+    const on = k === cur.key;
+    items += '<button type="button" class="nd-dd-item' + (on ? ' on' : '') + '" data-act="client-metric-pick" data-metric="' + k + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '">' +
+      '<span class="nd-dd-mark">' + (on ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
       '<span class="nd-dd-text">' + esc(mm.label) + '</span>' +
     '</button>';
   }
-  menu += '<div class="nd-sort-div"></div>' +
-    '<button type="button" class="nd-sort-item" data-act="client-metric-dir">' + (on && st.dir === 'asc' ? '切换为降序' : '切换为升序') + '</button>';
-  return '<div class="nd-sort">' +
-    '<button type="button" class="nd-sort-head nd-metric-head" data-act="client-metric-toggle" aria-haspopup="menu" title="点击切换显示流量类型">' +
-      esc(cur.label) + arrow + '<span class="nd-metric-caret">' + ICON_CHEVRON + '</span>' +
+  return '<div class="nd-dd nd-mdd" id="nd-mdd">' +
+    '<button type="button" class="nd-dd-btn" data-act="mdd-toggle" aria-haspopup="listbox" aria-expanded="false" title="切换显示流量类型">' +
+      '<span>' + esc(cur.label) + '</span>' + ICON_CHEVRON +
     '</button>' +
-    '<div class="nd-sort-menu nd-metric-menu" hidden>' + menu + '</div>' +
+    '<div class="nd-dd-menu" id="nd-mdd-menu" role="listbox" hidden>' + items + '</div>' +
   '</div>';
 }
 
@@ -1562,7 +1573,7 @@ function renderClientsCard(m) {
   const all = sortedList('clients', m.clientList);
   const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
-    cardHead('clients', '客户端排行') +
+    cardHead('clients', '客户端排行', clientMetricDd()) +
     '<div class="nd-rank-head">' +
       sortHead('clients', 'name', '客户端') +
       clientMetricHead() +
@@ -1872,8 +1883,13 @@ function doReset() {
 function closePopups() {
   const menu = document.getElementById('nd-menu');
   if (menu) menu.hidden = true;
-  if (rootEl) {
-    for (const mm of rootEl.querySelectorAll('.nd-metric-menu')) mm.hidden = true;
+  const mdd = document.getElementById('nd-mdd');
+  if (mdd) {
+    mdd.classList.remove('open');
+    const mm = document.getElementById('nd-mdd-menu');
+    if (mm) mm.hidden = true;
+    const mb = mdd.querySelector('.nd-dd-btn');
+    if (mb) mb.setAttribute('aria-expanded', 'false');
   }
   const dd = document.getElementById('nd-dd');
   if (dd) {
@@ -2045,16 +2061,21 @@ function onRootClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     applySortKey(t.getAttribute('data-card'), t.getAttribute('data-key'));
-  } else if (act === 'client-metric-toggle') {
+  } else if (act === 'mdd-toggle') {
     ev.preventDefault();
     ev.stopPropagation();
-    const box = t.closest('.nd-sort');
-    const menu = box ? box.querySelector('.nd-metric-menu') : null;
-    if (!menu)
+    const dd = document.getElementById('nd-mdd');
+    const dm = document.getElementById('nd-mdd-menu');
+    if (!dd || !dm)
       return;
-    const willOpen = menu.hidden;
+    const willOpen = dm.hidden;
     closePopups();
-    if (willOpen) menu.hidden = false;
+    if (willOpen) {
+      dd.classList.add('open');
+      dm.hidden = false;
+      const btn = dd.querySelector('.nd-dd-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
   } else if (act === 'client-metric-pick') {
     ev.preventDefault();
     ev.stopPropagation();
@@ -2063,15 +2084,6 @@ function onRootClick(ev) {
       H.clientMetric = k;
       H.sort.clients = { key: k, dir: 'desc' };
     }
-    closePopups();
-    renderPage();
-  } else if (act === 'client-metric-dir') {
-    ev.preventDefault();
-    ev.stopPropagation();
-    const cur = (CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total).key;
-    const st = sortState('clients');
-    const dir = (st.key === cur && st.dir === 'desc') ? 'asc' : 'desc';
-    H.sort.clients = { key: cur, dir: dir };
     closePopups();
     renderPage();
   }
@@ -2097,7 +2109,7 @@ return view.extend({
     if (!menuBound) {
       menuBound = true;
       document.addEventListener('click', function(ev) {
-        if (ev.target && ev.target.closest && ev.target.closest('#nd-dd, #nd-menu, .nd-sort'))
+        if (ev.target && ev.target.closest && ev.target.closest('#nd-dd, #nd-mdd, #nd-menu, .nd-sort'))
           return;
         closePopups();
       });
