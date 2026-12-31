@@ -919,17 +919,40 @@ function computeModel(period) {
     p.today = isToday ? p.bytes : (hasTodayProto ? (todayProto[p.name] || 0) : 0);
   }
 
-  /* 在线状态 */
+  /* 在线状态：优先使用 last-seen 采样得到的在线主机名单（online / onlineAt），
+   * 旧版后端没有该字段时退回「5 分钟内活跃」判断 */
   const lastSeenHosts = (L.isObject(H.lastSeen) && L.isObject(H.lastSeen.hosts)) ? H.lastSeen.hosts : {};
   const updated = (L.isObject(H.lastSeen) && Number(H.lastSeen.updated)) ? Number(H.lastSeen.updated) : now;
+  const onlineAt = (L.isObject(H.lastSeen) && Number(H.lastSeen.onlineAt)) ? Number(H.lastSeen.onlineAt) : 0;
+  const onlineArr = (L.isObject(H.lastSeen) && Array.isArray(H.lastSeen.online)) ? H.lastSeen.online : null;
+  const onlineSet = {};
+  let useOnlineSet = false;
+  if (onlineArr && onlineAt > 0 && updated >= onlineAt && (updated - onlineAt) <= 180) {
+    useOnlineSet = true;
+    for (const om of onlineArr) {
+      const mac = String(om || '').toUpperCase();
+      if (mac) onlineSet[mac] = true;
+    }
+  }
+  function macOnline(mac) {
+    if (useOnlineSet)
+      return !!onlineSet[String(mac || '').toUpperCase()];
+    return (seenMacs[mac] || 0) > 0 && (seenMacs[mac] || 0) >= updated - ONLINE_WINDOW;
+  }
   let online = 0;
   const seenMacs = {};
   for (const k in lastSeenHosts) {
     const mac = String(k).toUpperCase();
     const ts = Number(lastSeenHosts[k]) || 0;
     seenMacs[mac] = ts;
-    if (ts >= updated - ONLINE_WINDOW)
+    if (macOnline(mac))
       online++;
+  }
+  if (useOnlineSet) {
+    for (const mac in onlineSet) {
+      if (!(mac in seenMacs))
+        online++;
+    }
   }
   const hostCount = Object.keys(seenMacs).length;
 
@@ -1034,7 +1057,7 @@ function computeModel(period) {
     }
     if (ts > c.lastSeen)
       c.lastSeen = ts;
-    if (ts > 0 && ts >= updated - ONLINE_WINDOW)
+    if (macOnline(mac))
       c.online = true;
   }
 
@@ -1109,10 +1132,14 @@ function computeModel(period) {
       c.name = hi.name;
     if (ts > c.lastSeen)
       c.lastSeen = ts;
-    if (ts >= updated - ONLINE_WINDOW)
+    if (macOnline(mac))
       c.online = true;
   }
-  activeList.sort(function(a, b) { return (b.lastSeen || 0) - (a.lastSeen || 0); });
+  activeList.sort(function(a, b) {
+    /* 在线主机始终排在离线主机之前，同为在线/离线时按最后在线时间倒序 */
+    if (!!a.online !== !!b.online) return a.online ? -1 : 1;
+    return (b.lastSeen || 0) - (a.lastSeen || 0);
+  });
 
   /* 迷你折线：与所选周期联动，按「具体日期/小时」取数
    * - 今日：daily-history.hours（nlbwmon-today 每小时记录的今日累计快照），相邻相减得每小时增量

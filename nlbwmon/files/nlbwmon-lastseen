@@ -29,7 +29,8 @@
 # 用法：
 #   nlbwmon-lastseen refresh  立即采样一次再输出；前端打开/刷新页面时调用
 #                             （由 /usr/libexec/nlbwmon-action last-seen 转发）
-#   nlbwmon-lastseen show     只输出 {"updated":<epoch>,"hosts":{"MAC":<epoch>}}
+#   nlbwmon-lastseen show     输出 {"updated":<epoch>,"onlineAt":<epoch>,"online":["MAC"...],"hosts":{"MAC":<epoch>}}
+#                             online 为最近一次采样判定为在线的主机名单，onlineAt 为该次采样时刻
 #   nlbwmon-lastseen collect  只执行一次采样（开机初始化/调试用）
 #   nlbwmon-lastseen daemon   常驻循环采样（默认 30 秒一次，由 init 脚本 procd 托管）
 #   nlbwmon-lastseen save     立即把当前状态强制写入持久化备份
@@ -185,6 +186,18 @@ collect() {
 	[ -s "$ok" ] && sort -u "$ok" >> "$act"
 	rm -f "$neigh" "$cand" "$plist" "$ok"
 
+	# 记录本次采样判定为在线的主机名单（仅真实在线探测：Wi-Fi 关联 / REACHABLE 邻居 / ping 通，
+	# 不含下面的流量增长判断，避免 nlbwmon 批量提交计数时把离线主机误标在线），供页面显示 在线/离线
+	{
+		printf '# %s\n' "$now"
+		awk '{
+			mac = toupper($1);
+			gsub(/^[ \t]+|[ \t]+$/, "", mac);
+			if (length(mac) == 17) print mac;
+		}' "$act" | sort -u
+	} > "$TMPDIR/online.tmp.$$" && mv -f "$TMPDIR/online.tmp.$$" "$TMPDIR/online.dat"
+	rm -f "$TMPDIR/online.tmp.$$"
+
 	# 3) nlbwmon 计数变化：与上一次采样比较（仅 10 分钟内的快照有效）
 	#    只认主机发出方向 tx_bytes 的增长
 	cur="$TMPDIR/counters.cur"
@@ -262,6 +275,7 @@ collect() {
 
 	mv -f "$tmp" "$STATE"
 	rm -f "$act"
+
 	save_state
 }
 
@@ -269,33 +283,55 @@ show() {
 	mkdir -p "$TMPDIR" 2>/dev/null
 	load_state
 	now="$(date +%s)"
-	if [ -s "$STATE" ]; then
-		awk -v upd="$now" '
-			BEGIN { printf "{\"updated\":%d,\"hosts\":{", upd + 0; first = 1; }
-			NF == 2 {
-				printf "%s\"%s\":%d", (first ? "" : ","), toupper($1), $2 + 0;
-				first = 0;
-			}
-			END { printf "}}\n"; }
-		' "$STATE"
-	else
-		printf '{"updated":%d,"hosts":{}}\n' "$now"
+	online_ts=0
+	online_json=""
+	if [ -s "$TMPDIR/online.dat" ]; then
+		online_ts="$(awk 'NR == 1 && $1 == "#" && $2 ~ /^[0-9]+$/ { print $2 + 0; exit }' "$TMPDIR/online.dat" 2>/dev/null)"
+		online_json="$(awk 'NR == 1 && $1 == "#" { next }
+			{
+				mac = toupper($1);
+				if (length(mac) == 17)
+					printf "%s\"%s\"", (n++ ? "," : ""), mac;
+			}' "$TMPDIR/online.dat" 2>/dev/null)"
 	fi
+	case "$online_ts" in ''|*[!0-9]*) online_ts=0 ;; esac
+	hosts_json=""
+	if [ -s "$STATE" ]; then
+		hosts_json="$(awk 'NF == 2 { printf "%s\"%s\":%d", (n++ ? "," : ""), toupper($1), $2 + 0; }' "$STATE" 2>/dev/null)"
+	fi
+	printf '{"updated":%d,"onlineAt":%d,"online":[%s],"hosts":{%s}}\n' "$now" "$online_ts" "$online_json" "$hosts_json"
 }
 
 # 互斥锁：多个页面同时打开/刷新时避免并发采样互相覆盖计数快照
 # （busybox sleep 不支持小数，拿不到锁就每秒重试，最多等 5 秒后沿用现有数据）
 collect_locked() {
 	mkdir -p "$TMPDIR" 2>/dev/null || return 1
+	_lk="$TMPDIR/.lock"
 	i=0
-	while ! mkdir "$TMPDIR/.lock" 2>/dev/null; do
+	while ! mkdir "$_lk" 2>/dev/null; do
+		_pid="$(cat "$_lk/pid" 2>/dev/null)"
+		# 持锁进程已不存在：失效锁直接回收（服务被停止/重启时采样中途被杀会遗留）
+		if [ -n "$_pid" ] && ! kill -0 "$_pid" 2>/dev/null; then
+			rm -rf "$_lk" 2>/dev/null
+			continue
+		fi
+		# 没有 pid 文件（旧版锁或刚创建尚未写入）时，仅当锁已存在较久才回收
+		if [ -z "$_pid" ]; then
+			_mt="$(stat -c %Y "$_lk" 2>/dev/null || echo 0)"
+			case "$_mt" in ''|*[!0-9]*) _mt=0 ;; esac
+			if [ "$_mt" -gt 0 ] && [ $(( $(date +%s) - _mt )) -ge 45 ]; then
+				rm -rf "$_lk" 2>/dev/null
+				continue
+			fi
+		fi
 		i=$((i + 1))
-		[ "$i" -ge 5 ] && return 0
+		[ "$i" -ge 3 ] && return 0
 		sleep 1
 	done
+	echo $$ > "$_lk/pid" 2>/dev/null
 	collect
 	rc=$?
-	rmdir "$TMPDIR/.lock" 2>/dev/null
+	rm -rf "$_lk" 2>/dev/null
 	return $rc
 }
 
@@ -305,6 +341,7 @@ refresh() {
 }
 
 on_term() {
+	rm -rf "$TMPDIR/.lock" 2>/dev/null
 	save_state 1
 	exit 0
 }
