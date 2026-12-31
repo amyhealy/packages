@@ -4,6 +4,7 @@
 'require network';
 'require ui';
 'require dom';
+'require uci';
 
 /* nlbwmon 首页仪表盘（AdGuard Home 风格）
  * 数据来源：
@@ -445,6 +446,7 @@ let H = {
   daily: null,
   running: true,
   hosts: {},
+  staticLeases: null,
   model: null,
   kpi: null,
   downRatio: 0.9,
@@ -632,6 +634,104 @@ function getAction(args) {
   return L.resolveDefault(fs.exec_direct(ACTION, args, 'json'), null);
 }
 
+/* ---------- 静态地址分配（/etc/config/dhcp config host） ----------
+ * 只统计静态分配了地址的客户端，未分配静态地址的客户端不收集。
+ * 未配置任何静态分配时不做过滤（与「详细统计」页面口径一致）。 */
+function parseStaticLeaseList(text) {
+  const out = [];
+  let cur = null;
+  for (let raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.charAt(0) === '#') continue;
+    if (/^config\s+host\b/.test(line)) {
+      cur = { name: '', ips: [], macs: [] };
+      out.push(cur);
+      continue;
+    }
+    if (/^config\s+/.test(line)) { cur = null; continue; }
+    if (!cur) continue;
+    const m = line.match(/^(?:option|list)\s+(name|ip|mac)\s+(.*)$/);
+    if (!m) continue;
+    for (const tok of (m[2].match(/'[^']*'|"[^"]*"|\S+/g) || [])) {
+      const v = tok.replace(/^['"]|['"]$/g, '').trim();
+      if (!v) continue;
+      if (m[1] === 'name') cur.name = v;
+      else if (m[1] === 'ip') cur.ips.push(v.toLowerCase());
+      else cur.macs.push(v.toUpperCase());
+    }
+  }
+  return out.filter(function(e) { return e.ips.length || e.macs.length; });
+}
+
+function loadStaticLeases() {
+  return L.resolveDefault(uci.load('dhcp'), null).then(function() {
+    let list = [];
+    try {
+      for (const sec of (uci.sections('dhcp', 'host') || [])) {
+        const e = { name: sec.name || '', ips: [], macs: [] };
+        for (const ip of [].concat(sec.ip || []).join(' ').toLowerCase().split(/\s+/))
+          if (ip) e.ips.push(ip);
+        for (const mac of [].concat(sec.mac || []).join(' ').toLowerCase().split(/\s+/))
+          if (mac) e.macs.push(mac.toUpperCase());
+        if (e.ips.length || e.macs.length) list.push(e);
+      }
+    } catch (e) { list = []; }
+    if (list.length) return list;
+    return L.resolveDefault(fs.read('/etc/config/dhcp'), '').then(parseStaticLeaseList);
+  }).then(function(list) {
+    if (!list || !list.length) { H.staticLeases = null; return; }
+    list.forEach(function(e, i) {
+      e.id = 'lease:' + i;
+      e.ipv4 = '';
+      for (const ip of e.ips) {
+        if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) { e.ipv4 = ip; break; }
+      }
+    });
+    H.staticLeases = list;
+  }).catch(function() { H.staticLeases = null; });
+}
+
+/* 静态租约作用域：以租约里的 IP / MAC 为种子，把同一台设备的多块网卡、
+ * IPv4 与 IPv6 地址按「流量记录 / 主机提示里的 IP↔MAC 关联」连通扩散，
+ * 返回 MAC→租约、IP→租约 的映射；不在白名单里的记录直接跳过。 */
+function buildStaticScope(leases, hostMap, scopeRows) {
+  const macEntry = {}, ipEntry = {};
+  for (const e of leases) {
+    for (const mac of e.macs) if (!macEntry[mac]) macEntry[mac] = e;
+    for (const ip of e.ips) if (!ipEntry[ip]) ipEntry[ip] = e;
+  }
+  const bind = function(mac, ip) {
+    const mk = String(mac || '').toUpperCase();
+    const ik = String(ip || '').toLowerCase();
+    if (!mk || !ik) return false;
+    const e = macEntry[mk] || ipEntry[ik];
+    if (!e) return false;
+    let changed = false;
+    if (!macEntry[mk]) { macEntry[mk] = e; changed = true; }
+    if (!ipEntry[ik]) { ipEntry[ik] = e; changed = true; }
+    return changed;
+  };
+  for (let round = 0; round < 16; round++) {
+    let changed = false;
+    for (const row of scopeRows) {
+      if (bind(row.mac, row.ip)) changed = true;
+    }
+    for (const mac in hostMap) {
+      const h = hostMap[mac] || {};
+      for (const ip of [].concat(h.ipv4 || [], h.ipv6 || []))
+        if (bind(mac, ip)) changed = true;
+    }
+    if (!changed) break;
+  }
+  return {
+    macEntry: macEntry,
+    ipEntry: ipEntry,
+    entryOf: function(mac, ip) {
+      return macEntry[String(mac || '').toUpperCase()] || ipEntry[String(ip || '').toLowerCase()] || null;
+    }
+  };
+}
+
 function loadHosts() {
   return L.resolveDefault(network.getHostHints(), null).then(function(res) {
     const hosts = {};
@@ -683,7 +783,8 @@ function loadAll() {
     getAction([ 'download', '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]),
     getAction([ 'status' ]),
     loadHosts(),
-    getAction([ 'today-clients' ])
+    getAction([ 'today-clients' ]),
+    loadStaticLeases()
   ]).then(function(v) {
     H.periods = (v[0] && Array.isArray(v[0].periods)) ? v[0].periods : [];
     H.baseline = v[1];
@@ -722,7 +823,11 @@ function computeRatios(src) {
     if ((Number(row[col.family]) || 4) === 6) v6 += r + t; else v4 += r + t;
     const mac = String(row[col.mac] || '').toUpperCase();
     const ip = String(row[col.ip] || '');
-    if (mac && ip && !ipMap[mac]) ipMap[mac] = ip;
+    if (mac && ip && ip.indexOf(':') < 0) {
+      if (!ipMap[mac] || ipMap[mac].indexOf(':') >= 0) ipMap[mac] = ip;
+    } else if (mac && ip && !ipMap[mac]) {
+      ipMap[mac] = ip;
+    }
   }
   H.downRatio = (rx + tx) > 0 ? rx / (rx + tx) : 0.9;
   H.v4Ratio = (v4 + v6) > 0 ? v4 / (v4 + v6) : 0.97;
@@ -799,6 +904,24 @@ function computeModel(period) {
   const rows = Array.isArray(src.data) ? src.data : [];
   let rangeConns = 0, rangeHasFamily = false;
 
+  /* 静态分配白名单：配置了静态租约时只统计租约内的客户端（未分配静态地址的不收集；
+   * 同一设备的多块网卡 / IPv4 / IPv6 按租约合并），未配置时不过滤 */
+  const leaseFilterOn = !!(H.staticLeases && H.staticLeases.length);
+  let leaseScope = null;
+  if (leaseFilterOn) {
+    const scopeRows = [];
+    for (const srcObj of [ H.data, H.allData ]) {
+      if (!srcObj || !Array.isArray(srcObj.columns) || !Array.isArray(srcObj.data)) continue;
+      const sc = {};
+      srcObj.columns.forEach(function(c, i) { sc[c] = i; });
+      for (const r of srcObj.data) {
+        if (r[sc.mac] && r[sc.ip]) scopeRows.push({ mac: r[sc.mac], ip: r[sc.ip] });
+      }
+    }
+    for (const mac in todayMap) scopeRows.push({ mac: mac, ip: H.ipMap[mac] || '' });
+    leaseScope = buildStaticScope(H.staticLeases, H.hosts, scopeRows);
+  }
+
   if (isRange) {
     /* 最近 N 天：由 daily-history 逐日明细聚合
      * breakdown: [mac, bytes, conns, v4, v6]；protocols: [name, bytes, conns] */
@@ -818,19 +941,22 @@ function computeModel(period) {
           if (!Array.isArray(x)) continue;
           const mac = String(x[0] || '').toUpperCase();
           if (!mac || mac === '00:00:00:00:00:00') continue;
+          if (leaseFilterOn && !leaseScope.entryOf(mac, H.ipMap[mac] || '')) continue;
           const bytes = Number(x[1]) || 0;
           const cn = Number(x[2]) || 0;
           const b4 = x.length > 3 ? Number(x[3]) || 0 : 0;
           const b6 = x.length > 4 ? Number(x[4]) || 0 : 0;
           if (x.length > 3) rangeHasFamily = true;
           if (!macs[mac])
-            macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
+            macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ip4: '', ipBytes: 0 };
           const m = macs[mac];
           m.rx += bytes;
           m.conns += cn;
           m.v4 += b4;
           m.v6 += b6;
-          if (bytes > m.ipBytes) { m.ipBytes = bytes; m.ip = H.ipMap[mac] || ''; }
+          const ipm = H.ipMap[mac] || '';
+          if (ipm && ipm.indexOf(':') < 0 && !m.ip4) m.ip4 = ipm;
+          if (bytes > m.ipBytes) { m.ipBytes = bytes; m.ip = ipm; }
         }
       }
       if (Array.isArray(d.protocols)) {
@@ -854,16 +980,25 @@ function computeModel(period) {
       const tx = Number(row[col.tx_bytes]) || 0;
       const conns = Number(row[col.conns]) || 0;
       const ip = String(row[col.ip] || '');
+      if (leaseFilterOn) {
+        const ent = leaseScope.entryOf(mac, ip);
+        if (!ent) continue;
+      }
       const l7 = row[col.layer7];
       const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '其他' : String(l7);
 
       if (!macs[mac])
-        macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
+        macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ip4: '', ipBytes: 0 };
       const m = macs[mac];
       m.rx += rx;
       m.tx += tx;
       m.conns += conns;
-      if (fam === 6) m.v6 += rx + tx; else m.v4 += rx + tx;
+      if (fam === 6) {
+        m.v6 += rx + tx;
+      } else {
+        m.v4 += rx + tx;
+        if (ip && ip.indexOf(':') < 0 && !m.ip4) m.ip4 = ip;
+      }
       if (rx + tx > m.ipBytes) { m.ipBytes = rx + tx; m.ip = ip; }
 
       if (!protos[proto])
@@ -979,24 +1114,22 @@ function computeModel(period) {
     return (seenMacs[mac] || 0) > 0 && (seenMacs[mac] || 0) >= updated - ONLINE_WINDOW;
   }
   let online = 0;
+  let hostCount = 0;
   const seenMacs = {};
   for (const k in lastSeenHosts) {
     const mac = String(k).toUpperCase();
     const ts = Number(lastSeenHosts[k]) || 0;
     seenMacs[mac] = ts;
-    if (macOnline(mac))
-      online++;
   }
   if (useOnlineSet) {
     for (const mac in onlineSet) {
-      if (!(mac in seenMacs))
-        online++;
+      if (!(mac in seenMacs)) seenMacs[mac] = 0;
     }
   }
-  const hostCount = Object.keys(seenMacs).length;
+  hostCount = Object.keys(seenMacs).length;
   /* 历史同时在线客户端数峰值（由 last-seen 后端记录并持久化），至少不小于当前在线数 */
   const peakRaw = (L.isObject(H.lastSeen) && Number(H.lastSeen.peak)) ? Number(H.lastSeen.peak) : 0;
-  const peakOnline = peakRaw > online ? peakRaw : online;
+  let peakOnline = peakRaw > online ? peakRaw : online;
 
   /* 周期时长 */
   let periodStart;
@@ -1032,23 +1165,43 @@ function computeModel(period) {
   /* 主机信息 */
   function hostInfo(mac, fallbackIp) {
     const h = H.hosts[mac] || {};
+    const fb = String(fallbackIp || '');
     return {
       name: h.name || '',
-      ip: h.ipv4 || fallbackIp || '',
+      ip: h.ipv4 || (fb.indexOf(':') < 0 ? fb : '') || '',
       ipv6: h.ipv6 || ''
     };
   }
 
-  /* 客户端列表：同一 IP 不同 MAC 合并为同一客户端 */
+  /* 客户端列表：
+   * - 配置了静态地址分配时只统计静态租约内的客户端，其他非静态客户端不收集；
+   *   同一静态租约的多块网卡 / IPv4 / IPv6 合并为一个客户端，显示与排序以 IPv4 为准；
+   * - 未配置静态租约时按 IPv4（无 IPv4 时按 MAC）合并同一客户端的 IPv4/IPv6 流量。 */
+  function hostNameOf(mac, entry) {
+    const h = H.hosts[mac] || {};
+    return h.name || (entry && entry.name) || '';
+  }
+  function clientIpOf(mac, m, entry) {
+    const h = H.hosts[mac] || {};
+    const mi = m ? (m.ip4 || (m.ip && m.ip.indexOf(':') < 0 ? m.ip : '')) : '';
+    if (entry && entry.ipv4) return entry.ipv4;
+    if (h.ipv4) return h.ipv4;
+    if (mi) return mi;
+    if (entry && entry.ips.length) return entry.ips[0];
+    return (m && m.ip) || '';
+  }
   const clientMap = {};
   const clients = [];
   for (const mac in macs) {
     const m = macs[mac];
     if (m.total <= 0 && m.connsT <= 0)
       continue;
+    const entry = leaseFilterOn ? leaseScope.entryOf(mac, m.ip4 || m.ip) : null;
+    if (leaseFilterOn && !entry)
+      continue;
     const hi = hostInfo(mac, m.ip);
-    const ip = hi.ip || m.ip || '';
-    const key = ip ? 'ip:' + ip : 'mac:' + mac;
+    const ip = clientIpOf(mac, m, entry);
+    const key = entry ? entry.id : (ip && ip.indexOf(':') < 0 ? 'ip:' + ip : 'mac:' + mac);
     let c = clientMap[key];
     if (!c) {
       c = clientMap[key] = {
@@ -1058,6 +1211,7 @@ function computeModel(period) {
         ip: ip,
         name: '',
         nameBytes: -1,
+        entryName: entry ? entry.name : '',
         total: 0,
         rx: 0,
         tx: 0,
@@ -1077,8 +1231,9 @@ function computeModel(period) {
     }
     if (mac && c.macs.indexOf(mac) < 0)
       c.macs.push(mac);
-    if (hi.name && m.total > c.nameBytes) {
-      c.name = hi.name;
+    const nm = hostNameOf(mac, entry);
+    if (nm && m.total > c.nameBytes) {
+      c.name = nm;
       c.nameBytes = m.total;
     }
     const ts = seenMacs[mac] || 0;
@@ -1102,16 +1257,23 @@ function computeModel(period) {
     if (macOnline(mac))
       c.online = true;
   }
+  for (const c of clients) {
+    if (!c.name && c.entryName) c.name = c.entryName;
+  }
 
-  /* 仅今日有流量、当前周期无记录的同 IP 主机：今日明细并入同一客户端 */
+  /* 仅今日有流量、当前周期无记录的同客户端：今日明细并入同一客户端 */
   if (hasTodayMap) {
-    const byIp = {};
-    for (const c of clients) if (c.ip) byIp[c.ip] = c;
+    const byKey = {};
+    for (const c of clients) byKey[c.key] = c;
     for (const mac in todayMap) {
       const tm = todayMap[mac];
-      const hi = hostInfo(mac, H.ipMap[mac] || '');
-      const ip = hi.ip || H.ipMap[mac] || '';
-      const c = ip ? byIp[ip] : null;
+      const entry = leaseFilterOn ? leaseScope.entryOf(mac, H.ipMap[mac] || '') : null;
+      if (leaseFilterOn && !entry)
+        continue;
+      const h = H.hosts[mac] || {};
+      const ip = entry && entry.ipv4 ? entry.ipv4 : (h.ipv4 || H.ipMap[mac] || '');
+      const key = entry ? entry.id : (ip && ip.indexOf(':') < 0 ? 'ip:' + ip : 'mac:' + mac);
+      const c = byKey[key];
       if (!c) continue;
       if (c.macs.indexOf(mac) >= 0) continue;
       c.macs.push(mac);
@@ -1146,15 +1308,20 @@ function computeModel(period) {
     })
     .sort(function(a, b) { return b.rate - a.rate; });
 
-  /* 最近活跃客户端：来自 last-seen 全部主机，同一 IP 不同 MAC 合并 */
+  /* 最近活跃客户端：来自 last-seen 全部主机；配置静态租约时只保留静态租约内的客户端，
+   * 同一客户端的多块网卡 / IPv4 / IPv6 合并为一条并显示其 IPv4 地址 */
   const activeMap = {};
   const activeList = [];
   for (const mac in seenMacs) {
     const m = macs[mac];
-    const hi = hostInfo(mac, m ? m.ip : '');
-    const ip = hi.ip || (m ? m.ip : '') || '';
+    const entry = leaseFilterOn ? leaseScope.entryOf(mac, H.ipMap[mac] || (m ? (m.ip4 || m.ip) : '')) : null;
+    if (leaseFilterOn && !entry)
+      continue;
+    const h = H.hosts[mac] || {};
+    const rawIp = m ? (m.ip4 || m.ip) : (H.ipMap[mac] || h.ipv4 || h.ipv6 || '');
+    const ip = entry && entry.ipv4 ? entry.ipv4 : (h.ipv4 || (m && m.ip4) || rawIp || '');
     const ts = seenMacs[mac];
-    const key = ip ? 'ip:' + ip : 'mac:' + mac;
+    const key = entry ? entry.id : (ip && ip.indexOf(':') < 0 ? 'ip:' + ip : 'mac:' + mac);
     let c = activeMap[key];
     if (!c) {
       c = activeMap[key] = {
@@ -1170,18 +1337,23 @@ function computeModel(period) {
     }
     if (mac && c.macs.indexOf(mac) < 0)
       c.macs.push(mac);
-    if (!c.name && hi.name)
-      c.name = hi.name;
+    if (!c.name && (h.name || (entry && entry.name))) c.name = h.name || entry.name;
     if (ts > c.lastSeen)
       c.lastSeen = ts;
     if (macOnline(mac))
       c.online = true;
   }
   activeList.sort(function(a, b) {
-    /* 在线主机始终排在离线主机之前，同为在线/离线时按最后在线时间倒序 */
+    /* 在线主机始终排在离线主机之前，同为在线/离线时按最后在线时间倒序，时间相同按 IPv4 顺序 */
     if (!!a.online !== !!b.online) return a.online ? -1 : 1;
-    return (b.lastSeen || 0) - (a.lastSeen || 0);
+    const dt = (b.lastSeen || 0) - (a.lastSeen || 0);
+    if (dt !== 0) return dt;
+    return clientAddrCmp(a, b);
   });
+  /* 在线客户端按「客户端」计数：静态租约模式下只统计租约内的客户端，同一客户端多网卡合并计 1 */
+  online = activeList.filter(function(c) { return c.online; }).length;
+  hostCount = activeList.length;
+  if (online > peakOnline) peakOnline = online;
 
   /* 迷你折线：与所选周期联动，按「具体日期/小时」取数
    * - 今日：daily-history.hours（nlbwmon-today 每小时记录的今日累计快照），相邻相减得每小时增量
@@ -1414,9 +1586,28 @@ function sortKeyDef(card, key) {
   return def.keys[0];
 }
 
+function ipv4Num(ip) {
+  const m = String(ip || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return -1;
+  const a = +m[1], b = +m[2], c = +m[3], d = +m[4];
+  if (a > 255 || b > 255 || c > 255 || d > 255) return -1;
+  return a * 16777216 + b * 65536 + c * 256 + d;
+}
+
+/* 客户端排序依据：有 IPv4 的按 IPv4 数值升序，IPv4 排在无 IPv4 的记录之前；其余按地址字符串比较 */
+function clientAddrCmp(a, b) {
+  const na = ipv4Num(a && a.ip), nb = ipv4Num(b && b.ip);
+  if (na >= 0 && nb >= 0) return na - nb;
+  if (na >= 0) return -1;
+  if (nb >= 0) return 1;
+  const sa = String((a && (a.ip || a.mac)) || '');
+  const sb = String((b && (b.ip || b.mac)) || '');
+  return sa.localeCompare(sb, 'zh-CN');
+}
+
 function sortValue(item, kd) {
   if (kd.type === 'str')
-    return String(item.name || item.ip || item.mac || '');
+    return String(item.ip || item.name || item.mac || '');
   return Number(item[kd.key]) || 0;
 }
 
@@ -1428,8 +1619,9 @@ function sortedList(card, list) {
   const sign = st.dir === 'asc' ? 1 : -1;
   return list.slice().sort(function(a, b) {
     if (kd.type === 'str')
-      return sortValue(a, kd).localeCompare(sortValue(b, kd), 'zh-CN') * sign;
-    return (sortValue(a, kd) - sortValue(b, kd)) * sign;
+      return clientAddrCmp(a, b) * sign;
+    const d = (sortValue(a, kd) - sortValue(b, kd)) * sign;
+    return d !== 0 ? d : clientAddrCmp(a, b);
   });
 }
 
