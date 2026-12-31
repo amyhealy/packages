@@ -298,6 +298,17 @@ body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c;
 .nd-mcell { font-size: 13px; color: var(--nd-text); text-align: right; white-space: nowrap; }
 .nd-mcell.nd-mcell-main { text-align: left; min-width: 0; }
 .nd-modal-list-wide { overflow: auto; padding-right: 0; }
+/* 协议 / 连接数弹窗：3 列网格（名称 + 本期 + 今日） */
+.nd-n3head-grid { display: grid !important; grid-template-columns: minmax(160px, 1.8fr) repeat(2, minmax(110px, 1fr)); gap: 10px; align-items: center; }
+.nd-n3head-grid > span:not(:first-child) { text-align: right; white-space: nowrap; }
+.nd-n3row { display: grid !important; grid-template-columns: minmax(160px, 1.8fr) repeat(2, minmax(110px, 1fr)); gap: 10px; align-items: center; min-height: 48px; padding: 2px 4px; border-radius: 6px; }
+.nd-n3row:hover { background: var(--nd-row-hover); }
+.nd-m3-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.nd-m3-main .nd-proto-ico { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
+/* 客户端排行流量列：点击切换 总流量 / IPv4流量 / IPv6流量 */
+.nd-metric-head { display: inline-flex !important; align-items: center; gap: 3px !important; }
+.nd-metric-caret { display: inline-flex; align-items: center; color: var(--nd-muted); }
+.nd-metric-caret svg { width: 15px; height: 15px; }
 .nd-modal-list-wide .nd-mhead-grid { position: sticky; top: 0; z-index: 60; background: var(--nd-card-bg); padding-top: 2px; padding-bottom: 8px; }
 
 .nd-more { margin: 6px 0 0 2px; font-size: 14px; line-height: 20px; color: var(--nd-green); background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
@@ -367,7 +378,9 @@ const ICON_ARROW_DOWN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentCol
 /* 各排行卡片排序定义：type 'num' 数值 / 'str' 文本；dir 为选中该项时的默认方向 */
 const SORT_DEFS = {
   clients: { def: { key: 'total', dir: 'desc' }, keys: [
-    { key: 'total', label: '流量', type: 'num', dir: 'desc' },
+    { key: 'total', label: '总流量', type: 'num', dir: 'desc' },
+    { key: 'v4', label: 'IPv4流量', type: 'num', dir: 'desc' },
+    { key: 'v6', label: 'IPv6流量', type: 'num', dir: 'desc' },
     { key: 'conns', label: '连接数', type: 'num', dir: 'desc' },
     { key: 'rx', label: '下载流量', type: 'num', dir: 'desc' },
     { key: 'tx', label: '上传流量', type: 'num', dir: 'desc' },
@@ -411,7 +424,14 @@ let H = {
   v4Ratio: 0.97,
   ipMap: {},
   refreshing: false,
-  sort: {}
+  sort: {},
+  clientMetric: 'total'   /* 客户端排行卡片展示列：total 总流量 / v4 IPv4流量 / v6 IPv6流量 */
+};
+
+const CLIENT_METRICS = {
+  total: { key: 'total', label: '总流量', stat: 'total' },
+  v4:    { key: 'v4', label: 'IPv4流量', stat: 'v4' },
+  v6:    { key: 'v6', label: 'IPv6流量', stat: 'v6' }
 };
 
 let rootEl = null;
@@ -503,6 +523,13 @@ function fmtAgo(ts, now) {
   if (d < 86400 * 30) return Math.floor(d / 86400) + ' 天前';
   const dt = new Date(Number(ts) * 1000);
   return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+}
+
+function fmtDateTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(Number(ts) * 1000);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' +
+    pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
 
 function protoColor(name) {
@@ -670,7 +697,8 @@ function computeModel() {
         v4: Number(x.v4) || 0,
         v6: Number(x.v6) || 0,
         rx: Number(x.rx) || 0,
-        tx: Number(x.tx) || 0
+        tx: Number(x.tx) || 0,
+        c: Number(x.c) || 0
       };
     }
   }
@@ -825,6 +853,26 @@ function computeModel() {
   }
   protoList.sort(function(a, b) { return b.bytes - a.bytes; });
 
+  /* 各协议今日流量：取 daily-history 今日行的 protocols（与首页今日口径一致），缺失时今日周期用当前值兜底 */
+  const todayProto = {};
+  const dailyDays = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days : [];
+  for (const d of dailyDays) {
+    if (!d || d.date !== today || !Array.isArray(d.protocols))
+      continue;
+    for (const pp of d.protocols) {
+      if (!Array.isArray(pp) || !pp[0])
+        continue;
+      const nm = (pp[0] === 'other' || pp[0] === '') ? '其他' : String(pp[0]);
+      todayProto[nm] = (todayProto[nm] || 0) + (Number(pp[1]) || 0);
+    }
+    break;
+  }
+  const hasTodayProto = Object.keys(todayProto).length > 0;
+  for (const p of protoList) {
+    /* 今日周期当前列表本身就是今日流量，直接取当前值保证两列一致；其他周期取今日协议明细 */
+    p.today = isToday ? p.bytes : (hasTodayProto ? (todayProto[p.name] || 0) : 0);
+  }
+
   /* 在线状态 */
   const lastSeenHosts = (L.isObject(H.lastSeen) && L.isObject(H.lastSeen.hosts)) ? H.lastSeen.hosts : {};
   const updated = (L.isObject(H.lastSeen) && Number(H.lastSeen.updated)) ? Number(H.lastSeen.updated) : now;
@@ -894,6 +942,7 @@ function computeModel() {
         tV6: 0,
         tTx: 0,
         tRx: 0,
+        tConns: 0,
         conns: 0,
         lastSeen: 0,
         online: false
@@ -920,6 +969,7 @@ function computeModel() {
       c.tV6 += tm.v6;
       c.tTx += tm.tx;
       c.tRx += tm.rx;
+      c.tConns += tm.c;
     }
     if (ts > c.lastSeen)
       c.lastSeen = ts;
@@ -944,6 +994,7 @@ function computeModel() {
       c.tV6 += tm.v6;
       c.tTx += tm.tx;
       c.tRx += tm.rx;
+      c.tConns += tm.c;
     }
   }
 
@@ -955,6 +1006,7 @@ function computeModel() {
       c.tV6 = c.v6;
       c.tTx = c.tx;
       c.tRx = c.rx;
+      c.tConns = c.conns;
     }
   }
 
@@ -1153,7 +1205,7 @@ function computeModel() {
 
 function clientTip(it, m) {
   const lastTxt = it.lastSeen
-    ? fmtAgo(it.lastSeen, m.now) + (it.online ? ' · 在线' : ' · 离线')
+    ? fmtDateTime(it.lastSeen) + (it.online ? ' · 在线' : ' · 离线')
     : '未知';
   const macTxt = (it.macs && it.macs.length ? it.macs : [ it.mac ]).join('、');
   return '<h4>客户端详情</h4>' +
@@ -1161,7 +1213,8 @@ function clientTip(it, m) {
     '<p>主机名：' + esc(it.name || '未知设备') + '</p>' +
     '<p style="white-space:normal;max-width:260px">MAC：' + esc(macTxt) + '</p>' +
     '<p>流量：' + fmtBytes(it.total) + '（下载 ' + fmtBytes(it.rx) + ' / 上传 ' + fmtBytes(it.tx) + '）</p>' +
-    '<p>连接数：' + fmtInt(it.conns) + '</p>' +
+    '<p>总连接数：' + fmtInt(it.conns) + '</p>' +
+    '<p>今日连接数：' + fmtInt(it.tConns || 0) + '</p>' +
     '<p>最后在线：' + esc(lastTxt) + '</p>';
 }
 
@@ -1250,14 +1303,17 @@ function cardHead(card, title) {
 }
 
 function clientRows(list, m) {
+  const metric = CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total;
+  const statTotal = Number(m.stats[metric.stat]) || 0;
   let html = '';
   for (const it of list) {
-    const ratio = m.stats.total > 0 ? it.total / m.stats.total : 0;
+    const val = Number(it[metric.key]) || 0;
+    const ratio = statTotal > 0 ? val / statTotal : 0;
     html += rankRow({
       icon: ICON_CLIENT,
       title: it.ip || it.mac,
       sub: it.name || '未知设备',
-      num: fmtBytes(it.total),
+      num: fmtBytes(val),
       pct: pctStr(ratio),
       bar: ratio * 100,
       tip: clientTip(it, m)
@@ -1299,6 +1355,7 @@ function protoRows(list, m) {
     const tip = '<h4>协议详情</h4>' +
       '<p>协议：' + esc(it.name) + '</p>' +
       '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
+      '<p>今日流量：' + fmtBytes(it.today || 0) + '</p>' +
       '<p>连接数：' + fmtInt(it.conns) + '</p>';
     html += '<div class="nd-row">' +
       '<span class="nd-proto-ico" style="background:' + protoColor(it.name) + '">' + badge + '</span>' +
@@ -1309,6 +1366,52 @@ function protoRows(list, m) {
       '<span class="nd-num">' + fmtBytes(it.bytes) + '<em>(' + pctStr(ratio) + ')</em></span>' +
       '<span class="nd-bar"><i style="width:' + (ratio * 100).toFixed(1) + '%"></i></span>' +
       '<div class="nd-tip">' + tip + '</div>' +
+    '</div>';
+  }
+  return html;
+}
+
+function protoModalRows(list, m) {
+  const totalProto = m.protoList.reduce(function(n, p) { return n + p.bytes; }, 0);
+  let html = '';
+  for (const it of list) {
+    const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
+    const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
+    const tip = '<h4>协议详情</h4>' +
+      '<p>协议：' + esc(it.name) + '</p>' +
+      '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
+      '<p>今日流量：' + fmtBytes(it.today || 0) + '</p>' +
+      '<p>连接数：' + fmtInt(it.conns) + '</p>';
+    html += '<div class="nd-row nd-n3row">' +
+      '<div class="nd-m3-main">' +
+        '<span class="nd-proto-ico" style="background:' + protoColor(it.name) + '">' + badge + '</span>' +
+        '<div class="nd-main">' +
+          '<div class="nd-rtitle">' + esc(it.name) + '</div>' +
+          '<div class="nd-rsub">' + fmtInt(it.conns) + ' 次连接</div>' +
+        '</div>' +
+      '</div>' +
+      '<span class="nd-mcell">' + fmtBytes(it.bytes) + '</span>' +
+      '<span class="nd-mcell">' + fmtBytes(it.today || 0) + '</span>' +
+      '<div class="nd-tip">' + tip + '</div>' +
+    '</div>';
+  }
+  return html;
+}
+
+function connModalRows(list, m) {
+  let html = '';
+  for (const it of list) {
+    html += '<div class="nd-row nd-n3row">' +
+      '<div class="nd-m3-main">' +
+        '<span class="nd-ico">' + ICON_LINK + '</span>' +
+        '<div class="nd-main">' +
+          '<div class="nd-rtitle">' + esc(it.ip || it.mac) + '</div>' +
+          '<div class="nd-rsub">' + esc(it.name || '未知设备') + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<span class="nd-mcell">' + fmtInt(it.conns) + '</span>' +
+      '<span class="nd-mcell">' + fmtInt(it.tConns || 0) + '</span>' +
+      '<div class="nd-tip">' + clientTip(it, m) + '</div>' +
     '</div>';
   }
   return html;
@@ -1343,7 +1446,7 @@ function activeRows(list, m) {
         '<div class="nd-rtitle">' + esc(title) + '</div>' +
         (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
       '</div>' +
-      '<span class="nd-num">' + esc(fmtAgo(it.lastSeen, m.now)) +
+      '<span class="nd-num">' + esc(fmtDateTime(it.lastSeen)) +
         '<em class="' + (it.online ? 'nd-online' : 'nd-offline') + '">' + (it.online ? '在线' : '离线') + '</em></span>' +
     '</div>';
   }
@@ -1432,12 +1535,38 @@ function renderTotalCard(m) {
   return html;
 }
 
+function clientMetricHead() {
+  const cur = CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total;
+  const st = sortState('clients');
+  const on = st.key === cur.key;
+  const arrow = on ? '<span class="nd-sort-arrow">' + (st.dir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' : '';
+  let menu = '';
+  for (const k in CLIENT_METRICS) {
+    const mm = CLIENT_METRICS[k];
+    menu += '<button type="button" class="nd-sort-item' + (k === cur.key ? ' on' : '') + '" data-act="client-metric-pick" data-metric="' + k + '">' +
+      '<span class="nd-dd-mark">' + (k === cur.key ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
+      '<span class="nd-dd-text">' + esc(mm.label) + '</span>' +
+    '</button>';
+  }
+  menu += '<div class="nd-sort-div"></div>' +
+    '<button type="button" class="nd-sort-item" data-act="client-metric-dir">' + (on && st.dir === 'asc' ? '切换为降序' : '切换为升序') + '</button>';
+  return '<div class="nd-sort">' +
+    '<button type="button" class="nd-sort-head nd-metric-head" data-act="client-metric-toggle" aria-haspopup="menu" title="点击切换显示流量类型">' +
+      esc(cur.label) + arrow + '<span class="nd-metric-caret">' + ICON_CHEVRON + '</span>' +
+    '</button>' +
+    '<div class="nd-sort-menu nd-metric-menu" hidden>' + menu + '</div>' +
+  '</div>';
+}
+
 function renderClientsCard(m) {
   const all = sortedList('clients', m.clientList);
   const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('clients', '客户端排行') +
-    rankHead('clients', 'name', '客户端', 'total', '流量');
+    '<div class="nd-rank-head">' +
+      sortHead('clients', 'name', '客户端') +
+      clientMetricHead() +
+    '</div>';
   html += list.length ? '<div class="nd-list" data-list="clients">' + clientRows(list, m) + '</div>'
     : '<div class="nd-empty">暂无客户端流量数据</div>';
   html += moreBtn('clients', all) + '</div>';
@@ -1461,7 +1590,7 @@ function renderConnCard(m) {
   const list = all.slice(0, MAX_ROWS);
   let html = '<div class="nd-card">' +
     cardHead('conn', '连接数排行') +
-    rankHead('conn', 'name', '客户端', 'conns', '连接数');
+    rankHead('conn', 'name', '客户端', 'conns', '总连接数');
   html += list.length ? '<div class="nd-list" data-list="conn">' + connRows(list, m) + '</div>'
     : '<div class="nd-empty">暂无连接数据</div>';
   html += moreBtn('conn', all) + '</div>';
@@ -1519,11 +1648,15 @@ function openMoreModal(card) {
   } else if (card === 'proto') {
     const list = sortedList('proto', m.protoList);
     total = list.length;
-    rows = protoRows(list.slice(0, MAX_ROWS), m);
+    rows = protoModalRows(list.slice(0, MAX_ROWS), m);
+    headHtml = '<div class="nd-rank-head nd-modal-head nd-n3head-grid">' +
+      [ '协议', '流量', '今日流量' ].map(function(h) { return '<span>' + esc(h) + '</span>'; }).join('') + '</div>';
   } else if (card === 'conn') {
     const list = sortedList('conn', m.connList);
     total = list.length;
-    rows = connRows(list.slice(0, MAX_ROWS), m);
+    rows = connModalRows(list.slice(0, MAX_ROWS), m);
+    headHtml = '<div class="nd-rank-head nd-modal-head nd-n3head-grid">' +
+      [ '客户端', '总连接数', '今日连接数' ].map(function(h) { return '<span>' + esc(h) + '</span>'; }).join('') + '</div>';
   } else if (card === 'active') {
     const list = sortedList('active', m.activeList);
     total = list.length;
@@ -1739,6 +1872,9 @@ function doReset() {
 function closePopups() {
   const menu = document.getElementById('nd-menu');
   if (menu) menu.hidden = true;
+  if (rootEl) {
+    for (const mm of rootEl.querySelectorAll('.nd-metric-menu')) mm.hidden = true;
+  }
   const dd = document.getElementById('nd-dd');
   if (dd) {
     dd.classList.remove('open');
@@ -1909,6 +2045,35 @@ function onRootClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     applySortKey(t.getAttribute('data-card'), t.getAttribute('data-key'));
+  } else if (act === 'client-metric-toggle') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const box = t.closest('.nd-sort');
+    const menu = box ? box.querySelector('.nd-metric-menu') : null;
+    if (!menu)
+      return;
+    const willOpen = menu.hidden;
+    closePopups();
+    if (willOpen) menu.hidden = false;
+  } else if (act === 'client-metric-pick') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const k = t.getAttribute('data-metric');
+    if (CLIENT_METRICS[k]) {
+      H.clientMetric = k;
+      H.sort.clients = { key: k, dir: 'desc' };
+    }
+    closePopups();
+    renderPage();
+  } else if (act === 'client-metric-dir') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const cur = (CLIENT_METRICS[H.clientMetric] || CLIENT_METRICS.total).key;
+    const st = sortState('clients');
+    const dir = (st.key === cur && st.dir === 'desc') ? 'asc' : 'desc';
+    H.sort.clients = { key: cur, dir: dir };
+    closePopups();
+    renderPage();
   }
 }
 

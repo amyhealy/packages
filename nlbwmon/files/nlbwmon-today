@@ -634,19 +634,21 @@ calc_hour() {
 }
 
 # 输出今日各主机（MAC）的今日流量明细 JSON（客户端弹窗的「今日」列）：
-#   {"date":"YYYY-MM-DD","clients":{"MAC":{"t":总流量,"v4":IPv4,"v6":IPv6,"rx":下载,"tx":上传}}}
+#   {"date":"YYYY-MM-DD","clients":{"MAC":{"t":总流量,"v4":IPv4,"v6":IPv6,"rx":下载,"tx":上传,"c":今日连接数}}}
 # 与首页「今日」口径一致（当前周期累计 - 今日基线，每月 1 日基线按 0 计）；
 # 上下行、IPv4/IPv6 缺基线时按今日总流量占当前累计的比例折算。
 clients() {
-	local day csv btmp b4tmp b6tmp has46 out
+	local day csv btmp ctmp b4tmp b6tmp has46 out
 	day="$(date +%Y-%m-%d)"
 	csv="$(/usr/sbin/nlbw -c csv -s, -g mac,family 2>/dev/null)" || return 1
 	[ -n "$csv" ] || return 1
 
 	btmp="/tmp/nlbwmon-clbase.$$"
+	ctmp="/tmp/nlbwmon-ccbase.$$"
 	b4tmp="/tmp/nlbwmon-clbase4.$$"
 	b6tmp="/tmp/nlbwmon-clbase6.$$"
 	: > "$btmp"
+	: > "$ctmp"
 	: > "$b4tmp"
 	: > "$b6tmp"
 	has46=0
@@ -659,6 +661,9 @@ clients() {
 				sed -n 's/.*"base":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
 					tr ',' '\n' |
 					sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' > "$btmp"
+				sed -n 's/.*"conns":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
+					tr ',' '\n' |
+					sed -n 's/^"\([^"]*\)":\([0-9][0-9]*\)$/\1 \2/p' > "$ctmp"
 				if grep -q '"base4"' "$FILE" 2>/dev/null && grep -q '"base6"' "$FILE" 2>/dev/null; then
 					has46=1
 					sed -n 's/.*"base4":{\([^}]*\)}.*/\1/p' "$FILE" 2>/dev/null |
@@ -672,13 +677,18 @@ clients() {
 		;;
 	esac
 
-	out="$(printf '%s\n' "$csv" | awk -F, -v bfile="$btmp" -v b4file="$b4tmp" -v b6file="$b6tmp" -v has46="$has46" -v day="$day" '
+	out="$(printf '%s\n' "$csv" | awk -F, -v bfile="$btmp" -v cbfile="$ctmp" -v b4file="$b4tmp" -v b6file="$b6tmp" -v has46="$has46" -v day="$day" '
 		BEGIN {
 			while ((getline l < bfile) > 0) {
 				split(l, kv, " ");
 				if (kv[1] != "") base[toupper(kv[1])] = kv[2] + 0;
 			}
 			close(bfile);
+			while ((getline l < cbfile) > 0) {
+				split(l, kv, " ");
+				if (kv[1] != "") cbase[toupper(kv[1])] = kv[2] + 0;
+			}
+			close(cbfile);
 			while ((getline l < b4file) > 0) {
 				split(l, kv, " ");
 				if (kv[1] != "") base4[toupper(kv[1])] = kv[2] + 0;
@@ -708,6 +718,9 @@ clients() {
 			ctx[mac] += tx;
 			fam = (col["family"] ? ($col["family"] + 0) : 4);
 			if (fam == 6) cur6[mac] += rx + tx; else cur4[mac] += rx + tx;
+			if (col["conns"]) {
+				cn = $col["conns"]; gsub(/"/, "", cn); ccur[mac] += (cn + 0);
+			}
 		}
 		END {
 			if (!ok) exit 1;
@@ -727,13 +740,15 @@ clients() {
 					a = cur4[mac] * f;
 					c = cur6[mac] * f;
 				}
-				printf "%s\"%s\":{\"t\":%.0f,\"v4\":%.0f,\"v6\":%.0f,\"rx\":%.0f,\"tx\":%.0f}", (first ? "" : ","), mac, v, a, c, crx[mac] * f, ctx[mac] * f;
+				cb = cbase[mac] + 0;
+				if (cb > 0 && ccur[mac] < cb) cn = ccur[mac]; else { cn = ccur[mac] - cb; if (cn < 0) cn = 0; }
+				printf "%s\"%s\":{\"t\":%.0f,\"v4\":%.0f,\"v6\":%.0f,\"rx\":%.0f,\"tx\":%.0f,\"c\":%.0f}", (first ? "" : ","), mac, v, a, c, crx[mac] * f, ctx[mac] * f, cn;
 				first = 0;
 			}
 			printf "}}\n";
 		}
-	')" || { rm -f "$btmp" "$b4tmp" "$b6tmp"; return 1; }
-	rm -f "$btmp" "$b4tmp" "$b6tmp"
+	')" || { rm -f "$btmp" "$ctmp" "$b4tmp" "$b6tmp"; return 1; }
+	rm -f "$btmp" "$ctmp" "$b4tmp" "$b6tmp"
 	[ -n "$out" ] || return 1
 	printf '%s\n' "$out"
 }
