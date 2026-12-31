@@ -4,7 +4,7 @@
 		"order": 11,
 		"action": {
 			"type": "alias",
-			"path": "admin/services/nlbw/display"
+			"path": "admin/services/nlbw/dashboard"
 		},
 		"depends": {
 			"acl": [
@@ -15,8 +15,16 @@
 			}
 		}
 	},
+	"admin/services/nlbw/dashboard": {
+		"title": "仪表盘",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "nlbw/dashboard"
+		}
+	},
 	"admin/services/nlbw/display": {
-		"title": "Display",
+		"title": "详细统计",
 		"order": 10,
 		"action": {
 			"type": "view",

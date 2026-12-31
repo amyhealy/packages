@@ -1,0 +1,1061 @@
+'use strict';
+'require view';
+'require fs';
+'require network';
+'require ui';
+'require dom';
+
+/* nlbwmon 首页仪表盘（AdGuard Home 风格）
+ * 数据来源：
+ *   /usr/libexec/nlbwmon-action {periods|today-baseline|last-seen|daily-history|download|status|start|stop|reset-all}
+ * 页面包含：6 张指标卡（今日/周期总流量、IPv4、IPv6、下载、上传、在线主机）、
+ * 总流量、客户端排行、应用层协议排行、连接数排行、最近活跃客户端、客户端平均速率。 */
+
+const ACTION = '/usr/libexec/nlbwmon-action';
+const ONLINE_WINDOW = 300;   /* 5 分钟内活跃视为在线 */
+const TOP_N = 5;
+const MAX_ROWS = 100;
+
+const CSS = `
+.nd-page {
+  --nd-card-bg: #ffffff;
+  --nd-border: #e5e8ec;
+  --nd-text: #2f3237;
+  --nd-text-2: #4b5059;
+  --nd-muted: #6b7280;
+  --nd-sub: #a2a8b2;
+  --nd-bar-bg: #e8eaee;
+  --nd-bar-fill: #8d949e;
+  --nd-row-hover: #f7f8fa;
+  --nd-divider: #edeff2;
+  --nd-menu-bg: #ffffff;
+  --nd-menu-shadow: 0 10px 28px rgba(16,24,40,.16), 0 2px 6px rgba(16,24,40,.06);
+  --nd-green: #1e9e6a;
+  --nd-orange: #de8b09;
+  --nd-purple: #8b6cd6;
+  --nd-blue: #3b82f6;
+  --nd-gray: #6b7280;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 4px 2px 24px;
+  color: var(--nd-text);
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+  .nd-page {
+    --nd-card-bg: #23272e;
+    --nd-border: #363c45;
+    --nd-text: #e7eaf0;
+    --nd-text-2: #c5cad3;
+    --nd-muted: #9aa1ab;
+    --nd-sub: #8a919c;
+    --nd-bar-bg: #3a404a;
+    --nd-bar-fill: #7f8792;
+    --nd-row-hover: #2b3038;
+    --nd-divider: #343a43;
+    --nd-menu-bg: #23272e;
+    --nd-menu-shadow: 0 10px 28px rgba(0,0,0,.5);
+  }
+}
+body.dark .nd-page, [data-theme="dark"] .nd-page {
+  --nd-card-bg: #23272e;
+  --nd-border: #363c45;
+  --nd-text: #e7eaf0;
+  --nd-text-2: #c5cad3;
+  --nd-muted: #9aa1ab;
+  --nd-sub: #8a919c;
+  --nd-bar-bg: #3a404a;
+  --nd-bar-fill: #7f8792;
+  --nd-row-hover: #2b3038;
+  --nd-divider: #343a43;
+  --nd-menu-bg: #23272e;
+  --nd-menu-shadow: 0 10px 28px rgba(0,0,0,.5);
+}
+.nd-page * { box-sizing: border-box; }
+.nd-page.nd-loading { opacity: .55; pointer-events: none; transition: opacity .15s; }
+
+/* 页头 */
+.nd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; gap: 12px; flex-wrap: wrap; }
+.nd-head-left { display: flex; align-items: center; gap: 14px; position: relative; }
+.nd-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: .2px; color: var(--nd-text); line-height: 1.2; }
+.nd-switch {
+  width: 34px; height: 18px; border-radius: 9px; border: 0; padding: 0; background: #c5cad1;
+  position: relative; display: inline-block; flex: none; cursor: pointer; transition: background .15s;
+}
+.nd-switch.on { background: #2f9e6a; }
+.nd-switch > i {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: left .15s;
+}
+.nd-switch.on > i { left: 18px; }
+.nd-dots {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  background: none; border: 0; padding: 0; color: var(--nd-sub); cursor: pointer; border-radius: 6px;
+}
+.nd-dots:hover { background: var(--nd-row-hover); }
+.nd-menu {
+  position: absolute; top: 34px; left: 96px; z-index: 100; min-width: 150px;
+  background: var(--nd-menu-bg); border: 1px solid var(--nd-border); border-radius: 8px;
+  box-shadow: var(--nd-menu-shadow); padding: 6px; display: flex; flex-direction: column; gap: 2px;
+}
+.nd-menu[hidden] { display: none; }
+.nd-menu-item {
+  display: block; text-align: left; width: 100%; padding: 7px 10px; border: 0; border-radius: 5px;
+  background: none; color: var(--nd-text); font-size: 13px; font-family: inherit; cursor: pointer;
+  text-decoration: none; line-height: 1.4; white-space: nowrap;
+}
+.nd-menu-item:hover { background: var(--nd-row-hover); }
+.nd-menu-item.nd-danger { color: #d14f2e; }
+.nd-head-right { display: flex; align-items: center; gap: 16px; }
+.nd-linkbtn {
+  display: inline-flex; align-items: center; gap: 6px; background: none; border: 0;
+  padding: 0; font-family: inherit; font-size: 13.5px; color: var(--nd-text-2); cursor: pointer;
+}
+.nd-linkbtn:hover { color: var(--nd-green); }
+.nd-linkbtn svg { width: 15px; height: 15px; color: #2f9e6a; }
+.nd-period {
+  height: 30px; border: 1px solid var(--nd-border); border-radius: 6px; background: var(--nd-card-bg);
+  color: var(--nd-text-2); font-size: 13px; font-family: inherit; padding: 0 8px; cursor: pointer;
+}
+
+/* 卡片 */
+.nd-card {
+  background: var(--nd-card-bg); border: 1px solid var(--nd-border); border-radius: 10px;
+  padding: 16px 18px 12px; position: relative;
+}
+.nd-card-title { margin: 0 0 12px; font-size: 17px; font-weight: 600; color: var(--nd-text); line-height: 1.3; }
+
+/* 顶部指标卡 */
+.nd-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+.nd-kpi-wrap { min-width: 0; }
+.nd-kpi { padding: 13px 15px 8px; height: 104px; display: flex; flex-direction: column; }
+.nd-kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.nd-kpi-num { font-size: 25px; line-height: 1.1; font-weight: 400; color: var(--nd-text); letter-spacing: -.5px; white-space: nowrap; }
+.nd-kpi-num small { font-size: 13px; color: var(--nd-text-2); margin-left: 2px; letter-spacing: 0; }
+.nd-kpi-pct { font-size: 12px; font-weight: 500; margin-top: 3px; white-space: nowrap; }
+.nd-spark { width: 100%; height: 36px; margin-top: auto; display: block; overflow: visible; }
+.nd-kpi-label { margin-top: 8px; font-size: 13px; font-weight: 500; padding-left: 2px; white-space: nowrap; }
+.nd-c-dark { color: var(--nd-text); }
+.nd-c-green { color: var(--nd-green); }
+.nd-c-orange { color: var(--nd-orange); }
+.nd-c-purple { color: var(--nd-purple); }
+.nd-c-blue { color: var(--nd-blue); }
+
+/* 下方卡片：3 列 */
+.nd-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: stretch; }
+
+/* 总流量统计行 */
+.nd-stat-row { display: flex; align-items: center; gap: 9px; height: 38px; }
+.nd-stat-ico { width: 18px; height: 18px; flex: none; }
+.nd-stat-name { font-size: 13.5px; color: var(--nd-text-2); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-stat-val { font-size: 13px; color: var(--nd-muted); font-weight: 600; white-space: nowrap; }
+.nd-stat-val em { font-style: normal; font-weight: 400; color: var(--nd-sub); margin-left: 2px; }
+.nd-bar { width: 68px; height: 4px; border-radius: 2px; background: var(--nd-bar-bg); flex: none; overflow: hidden; }
+.nd-bar > i { display: block; height: 100%; border-radius: 2px; background: var(--nd-bar-fill); }
+.nd-divider { height: 1px; background: var(--nd-divider); margin: 8px 0 4px; }
+.nd-stat-foot .nd-stat-name { color: var(--nd-muted); }
+.nd-stat-foot .nd-stat-val { font-size: 13.5px; color: var(--nd-text-2); font-weight: 600; margin-left: auto; }
+
+/* 排行列表 */
+.nd-rank-head { display: flex; justify-content: space-between; padding: 0 2px 4px; font-size: 12.5px; font-weight: 600; color: var(--nd-text-2); }
+.nd-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px; position: relative; border-radius: 6px; }
+.nd-row:hover { background: var(--nd-row-hover); z-index: 40; }
+.nd-ico { width: 18px; height: 18px; flex: none; color: #7b8492; display: inline-flex; align-items: center; justify-content: center; }
+.nd-ico svg { width: 18px; height: 18px; }
+.nd-main { flex: 1; min-width: 0; }
+.nd-rtitle { font-size: 13.5px; color: var(--nd-text); line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-rsub { font-size: 11.5px; color: var(--nd-sub); line-height: 1.35; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd-num { font-size: 13px; color: var(--nd-text-2); white-space: nowrap; text-align: right; }
+.nd-num em { font-style: normal; font-size: 11.5px; color: var(--nd-sub); margin-left: 3px; }
+.nd-row .nd-bar { width: 40px; }
+.nd-rowdots { width: 16px; height: 18px; flex: none; color: var(--nd-sub); display: inline-flex; align-items: center; justify-content: center; }
+.nd-rowdots svg { width: 13px; height: 13px; }
+.nd-proto-ico {
+  width: 18px; height: 18px; border-radius: 5px; flex: none; display: inline-flex; align-items: center;
+  justify-content: center; font-size: 9px; font-weight: 700; color: #fff; letter-spacing: -.2px;
+}
+.nd-tip {
+  position: absolute; z-index: 60; left: 12px; top: 44px; background: var(--nd-menu-bg);
+  border-radius: 8px; padding: 10px 14px 11px; box-shadow: var(--nd-menu-shadow);
+  min-width: 210px; display: none; pointer-events: none;
+}
+.nd-row:hover .nd-tip { display: block; }
+.nd-tip h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--nd-text); }
+.nd-tip p { margin: 0; font-size: 12px; color: var(--nd-muted); line-height: 1.65; white-space: nowrap; }
+
+.nd-more { margin: 6px 0 0 2px; font-size: 13px; color: #2f9e6a; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+.nd-more:hover { text-decoration: underline; }
+.nd-empty { padding: 18px 0 12px; font-size: 13px; color: var(--nd-sub); text-align: center; }
+
+/* 活跃客户端 / 平均速率 */
+.nd-online { color: var(--nd-green); }
+.nd-offline { color: var(--nd-sub); }
+
+/* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
+#nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 22px !important; font-weight: 700 !important; color: var(--nd-text) !important; line-height: 1.2 !important; height: auto !important; letter-spacing: .2px !important; }
+#nd-root .nd-title::before, #nd-root .nd-title::after { content: none !important; }
+#nd-root .nd-switch { width: 34px !important; min-width: 0 !important; max-width: 34px !important; height: 18px !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 9px !important; box-shadow: none !important; }
+#nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+#nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
+#nd-root .nd-period { height: 30px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 8px !important; box-shadow: none !important; }
+#nd-root .nd-menu-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: auto !important; min-height: 0 !important; margin: 0 !important; }
+#nd-root .nd-more { background: none !important; border: 0 !important; box-shadow: none !important; width: auto !important; height: auto !important; min-height: 0 !important; padding: 0 !important; }
+#nd-root .nd-card-title { margin: 0 0 12px !important; padding: 0 !important; background: transparent !important; border: 0 !important; font-size: 17px !important; font-weight: 600 !important; color: var(--nd-text) !important; }
+#nd-root .nd-head { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 0 18px !important; }
+#nd-root .nd-head::before, #nd-root .nd-head::after { content: none !important; display: none !important; }
+
+@media (max-width: 1100px) {
+  .nd-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .nd-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .nd-grid { grid-template-columns: minmax(0, 1fr); }
+}
+`;
+
+const ICON_DOTS = '<svg viewBox="0 0 14 14" fill="currentColor"><circle cx="7" cy="2.5" r="1.2"/><circle cx="7" cy="7" r="1.2"/><circle cx="7" cy="11.5" r="1.2"/></svg>';
+const ICON_REFRESH = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.2 8.2A6.6 6.6 0 1 0 16.4 12"/><path d="M16.6 3.8v4.6h-4.6"/></svg>';
+const ICON_CLIENT = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="5.5" width="14" height="9" rx="1.5"/><path d="M6.5 14.5V17M10 14.5V17M13.5 14.5V17"/></svg>';
+const ICON_LINK = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
+const ICON_SWAP = '<svg viewBox="0 0 20 20" fill="none" stroke="#3b82f6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h12l-2.6-2.6M17 13H5l2.6 2.6"/></svg>';
+const ICON_DOWN = '<svg viewBox="0 0 20 20" fill="none" stroke="#1e9e6a" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3v11M6 10l4 4 4-4M4 17h12"/></svg>';
+const ICON_UP = '<svg viewBox="0 0 20 20" fill="none" stroke="#de8b09" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14V3M6 7l4-4 4 4M4 17h12"/></svg>';
+const ICON_V4 = '<svg viewBox="0 0 20 20" fill="none" stroke="#3b82f6" stroke-width="1.5"><circle cx="10" cy="10" r="7"/><path d="M3 10h14M10 3c2.2 2 3.2 4.4 3.2 7s-1 5-3.2 7c-2.2-2-3.2-4.4-3.2-7S7.8 5 10 3z"/></svg>';
+const ICON_V6 = '<svg viewBox="0 0 20 20" fill="none" stroke="#8b6cd6" stroke-width="1.6" stroke-linejoin="round"><path d="M10 2.8 16.2 6.4v7.2L10 17.2l-6.2-3.6V6.4z"/><path d="M7.4 8.2l2.6 4 2.6-4" stroke-linecap="round"/></svg>';
+const ICON_CONN = '<svg viewBox="0 0 20 20" fill="none" stroke="#64748b" stroke-width="1.6" stroke-linecap="round"><path d="M8.5 11.5a3.2 3.2 0 0 0 4.5 0l2.4-2.4a3.2 3.2 0 0 0-4.5-4.5L9.7 5.8"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.5 0L4.6 10.9a3.2 3.2 0 0 0 4.5 4.5l1.2-1.2"/></svg>';
+const ICON_CLOCK = '<svg viewBox="0 0 20 20" fill="none" stroke="#6b7280" stroke-width="1.6" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="M10 5.8V10l2.8 1.8"/></svg>';
+
+const PROTO_COLORS = [ '#3b82f6', '#1e9e6a', '#8b6cd6', '#de8b09', '#d14f2e', '#0e9aa7', '#c026d3', '#64748b' ];
+
+let H = {
+  periods: [],
+  period: 'today',
+  data: null,
+  baseline: null,
+  lastSeen: null,
+  daily: null,
+  running: true,
+  hosts: {},
+  expanded: {},
+  refreshing: false
+};
+
+let rootEl = null;
+let menuBound = false;
+
+/* ---------- 工具函数 ---------- */
+
+function esc(s) {
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function(c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+function todayStr() {
+  const d = new Date();
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+
+function fmtParts(bytes) {
+  bytes = Math.max(0, Number(bytes) || 0);
+  const units = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
+  let i = 0, v = bytes;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  let num;
+  if (i === 0) num = String(Math.round(v));
+  else if (v >= 100) num = v.toFixed(0);
+  else if (v >= 10) num = v.toFixed(2).replace(/\.?0+$/, '');
+  else num = v.toFixed(2);
+  return { num: num, unit: units[i] };
+}
+
+function fmtBytes(b) {
+  const p = fmtParts(b);
+  return p.num + ' ' + p.unit;
+}
+
+function fmtRate(bytesPerSec) {
+  bytesPerSec = Math.max(0, Number(bytesPerSec) || 0);
+  if (bytesPerSec < 1024) return Math.round(bytesPerSec) + ' B/s';
+  const p = fmtParts(bytesPerSec);
+  return p.num + ' ' + p.unit + '/s';
+}
+
+function fmtInt(n) {
+  n = Math.round(Number(n) || 0);
+  return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function pctStr(ratio) {
+  ratio = Math.max(0, Math.min(1, Number(ratio) || 0));
+  const v = ratio * 100;
+  if (v >= 10 || v === 0) return Math.round(v) + '%';
+  return v.toFixed(1).replace(/\.0$/, '') + '%';
+}
+
+function fmtAgo(ts, now) {
+  if (!ts) return '—';
+  const d = Math.max(0, now - Number(ts));
+  if (d < 60) return '刚刚';
+  if (d < 3600) return Math.floor(d / 60) + ' 分钟前';
+  if (d < 86400) return Math.floor(d / 3600) + ' 小时前';
+  if (d < 86400 * 30) return Math.floor(d / 86400) + ' 天前';
+  const dt = new Date(Number(ts) * 1000);
+  return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+}
+
+function protoColor(name) {
+  if (!name || name === '其他') return '#9aa1ab';
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PROTO_COLORS[h % PROTO_COLORS.length];
+}
+
+function sparkSvg(vals, color, gid) {
+  const w = 240, h = 40, padT = 4, padB = 2;
+  if (!vals || vals.length < 2) {
+    const y = h - padB;
+    return '<svg class="nd-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
+      '<path d="M0,' + y + ' L' + w + ',' + y + '" fill="none" stroke="' + color + '" stroke-width="1.4" stroke-opacity=".45"/></svg>';
+  }
+  const min = Math.min.apply(null, vals), max = Math.max.apply(null, vals);
+  const span = (max - min) || 1;
+  const pts = vals.map(function(v, i) {
+    return [ i * w / (vals.length - 1), h - padB - (v - min) / span * (h - padT - padB) ];
+  });
+  const d = pts.map(function(p, i) { return (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' ');
+  const area = d + ' L' + w + ',' + h + ' L0,' + h + ' Z';
+  return '<svg class="nd-spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
+    '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1">' +
+    '<stop offset="0" stop-color="' + color + '" stop-opacity=".18"/>' +
+    '<stop offset="1" stop-color="' + color + '" stop-opacity="0"/>' +
+    '</linearGradient></defs>' +
+    '<path d="' + area + '" fill="url(#' + gid + ')"/>' +
+    '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="1.6" ' +
+    'stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>';
+}
+
+/* ---------- 数据加载 ---------- */
+
+function getAction(args) {
+  return L.resolveDefault(fs.exec_direct(ACTION, args, 'json'), null);
+}
+
+function loadHosts() {
+  return L.resolveDefault(network.getHostHints(), null).then(function(res) {
+    const hosts = {};
+    if (res && typeof res.getMACHints === 'function') {
+      try {
+        for (const hint of res.getMACHints()) {
+          const mac = String(hint[0] || '').toUpperCase();
+          if (!mac) continue;
+          hosts[mac] = {
+            name: (res.getHostnameByMACAddr ? res.getHostnameByMACAddr(hint[0]) : '') || '',
+            ipv4: (res.getIPAddrByMACAddr ? res.getIPAddrByMACAddr(hint[0]) : '') || '',
+            ipv6: (res.getIP6AddrByMACAddr ? res.getIP6AddrByMACAddr(hint[0]) : '') || ''
+          };
+        }
+      } catch (e) { /* ignore */ }
+    }
+    H.hosts = hosts;
+  });
+}
+
+function loadAll() {
+  return Promise.all([
+    getAction([ 'periods' ]),
+    getAction([ 'today-baseline' ]),
+    getAction([ 'last-seen' ]),
+    getAction([ 'daily-history' ]),
+    getAction([ 'download', '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]),
+    getAction([ 'status' ]),
+    loadHosts()
+  ]).then(function(v) {
+    H.periods = (v[0] && Array.isArray(v[0].periods)) ? v[0].periods : [];
+    H.baseline = v[1];
+    H.lastSeen = v[2];
+    H.daily = v[3];
+    H.data = (v[4] && Array.isArray(v[4].columns)) ? v[4] : { columns: [], data: [] };
+    H.running = v[5] ? !!v[5].running : true;
+    if (H.period !== 'today' && H.periods.indexOf(H.period) < 0)
+      H.period = 'today';
+  });
+}
+
+function loadPeriodData(period) {
+  const args = [ 'download', '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ];
+  if (period !== 'today')
+    args.push('-t', period);
+  return getAction(args).then(function(res) {
+    H.data = (res && Array.isArray(res.columns)) ? res : { columns: [], data: [] };
+  });
+}
+
+/* ---------- 数据计算 ---------- */
+
+function computeModel() {
+  const isToday = H.period === 'today';
+  const src = H.data || { columns: [], data: [] };
+  const col = {};
+  (src.columns || []).forEach(function(c, i) { col[c] = i; });
+  const now = Math.floor(Date.now() / 1000);
+  const today = todayStr();
+
+  /* 今日基线：仅当基线日期为今天且不是月初（周期已清零）时生效 */
+  let base = {}, baseConns = {}, base4 = {}, base6 = {};
+  const bl = H.baseline;
+  if (isToday && L.isObject(bl) && bl.date === today && String(bl.date).substr(8, 2) !== '01') {
+    base = bl.base || {};
+    baseConns = bl.conns || {};
+    base4 = bl.base4 || {};
+    base6 = bl.base6 || {};
+  }
+
+  function scaled(raw, b) {
+    raw = Math.max(0, Number(raw) || 0);
+    b = Number(b) || 0;
+    return (b > 0 && raw < b) ? raw : Math.max(0, raw - b);
+  }
+
+  const macs = {};
+  const protos = {};
+  const rows = Array.isArray(src.data) ? src.data : [];
+
+  for (const row of rows) {
+    const mac = String(row[col.mac] || '').toUpperCase();
+    if (!mac || mac === '00:00:00:00:00:00')
+      continue;
+    const fam = Number(row[col.family]) || 4;
+    const rx = Number(row[col.rx_bytes]) || 0;
+    const tx = Number(row[col.tx_bytes]) || 0;
+    const conns = Number(row[col.conns]) || 0;
+    const ip = String(row[col.ip] || '');
+    const l7 = row[col.layer7];
+    const proto = (l7 === null || l7 === undefined || l7 === '' || l7 === 'other') ? '其他' : String(l7);
+
+    if (!macs[mac])
+      macs[mac] = { mac: mac, rx: 0, tx: 0, conns: 0, v4: 0, v6: 0, ip: '', ipBytes: 0 };
+    const m = macs[mac];
+    m.rx += rx;
+    m.tx += tx;
+    m.conns += conns;
+    if (fam === 6) m.v6 += rx + tx; else m.v4 += rx + tx;
+    if (rx + tx > m.ipBytes) { m.ipBytes = rx + tx; m.ip = ip; }
+
+    if (!protos[proto])
+      protos[proto] = { name: proto, bytes: 0, conns: 0 };
+    protos[proto].bytes += rx + tx;
+    protos[proto].conns += conns;
+  }
+
+  let totalRaw = 0, totalToday = 0;
+  let down = 0, up = 0, v4 = 0, v6 = 0, conns = 0;
+
+  for (const mac in macs) {
+    const m = macs[mac];
+    m.raw = m.rx + m.tx;
+    totalRaw += m.raw;
+
+    if (isToday) {
+      const b = Number(base[mac]) || 0;
+      m.total = (b > 0 && m.raw < b) ? m.raw : Math.max(0, m.raw - b);
+      const f = m.raw > 0 ? m.total / m.raw : 0;
+      m.rxT = m.rx * f;
+      m.txT = m.tx * f;
+      if (base4[mac] !== undefined || base6[mac] !== undefined) {
+        m.v4T = scaled(m.v4, base4[mac]);
+        m.v6T = scaled(m.v6, base6[mac]);
+      } else {
+        m.v4T = m.v4 * f;
+        m.v6T = m.v6 * f;
+      }
+      m.connsT = scaled(m.conns, baseConns[mac]);
+    } else {
+      m.total = m.raw;
+      m.rxT = m.rx;
+      m.txT = m.tx;
+      m.v4T = m.v4;
+      m.v6T = m.v6;
+      m.connsT = m.conns;
+    }
+    totalToday += m.total;
+    down += m.rxT;
+    up += m.txT;
+    v4 += m.v4T;
+    v6 += m.v6T;
+    conns += m.connsT;
+  }
+
+  /* 协议排行：今日按整体今日/原始比例缩放流量 */
+  const factor = totalRaw > 0 ? totalToday / totalRaw : 0;
+  const protoList = [];
+  for (const name in protos) {
+    const p = protos[name];
+    const bytes = isToday ? p.bytes * factor : p.bytes;
+    if (bytes > 0)
+      protoList.push({ name: p.name, bytes: bytes, conns: p.conns });
+  }
+  protoList.sort(function(a, b) { return b.bytes - a.bytes; });
+
+  /* 在线状态 */
+  const lastSeenHosts = (L.isObject(H.lastSeen) && L.isObject(H.lastSeen.hosts)) ? H.lastSeen.hosts : {};
+  const updated = (L.isObject(H.lastSeen) && Number(H.lastSeen.updated)) ? Number(H.lastSeen.updated) : now;
+  let online = 0;
+  const seenMacs = {};
+  for (const k in lastSeenHosts) {
+    const mac = String(k).toUpperCase();
+    const ts = Number(lastSeenHosts[k]) || 0;
+    seenMacs[mac] = ts;
+    if (ts >= updated - ONLINE_WINDOW)
+      online++;
+  }
+  const hostCount = Object.keys(seenMacs).length;
+
+  /* 周期时长 */
+  let periodStart;
+  if (isToday) {
+    const d = new Date();
+    d.setHours(0, 0, 0, 0);
+    periodStart = d.getTime() / 1000;
+  } else {
+    periodStart = new Date(H.period + 'T00:00:00').getTime() / 1000;
+  }
+  const periodSecs = Math.max(60, now - periodStart);
+
+  /* 主机信息 */
+  function hostInfo(mac, fallbackIp) {
+    const h = H.hosts[mac] || {};
+    return {
+      name: h.name || '',
+      ip: h.ipv4 || fallbackIp || '',
+      ipv6: h.ipv6 || ''
+    };
+  }
+
+  /* 客户端列表 */
+  const clients = [];
+  for (const mac in macs) {
+    const m = macs[mac];
+    if (m.total <= 0 && m.connsT <= 0)
+      continue;
+    const hi = hostInfo(mac, m.ip);
+    const ts = seenMacs[mac] || 0;
+    clients.push({
+      mac: mac,
+      ip: hi.ip || m.ip || '',
+      name: hi.name || '',
+      total: m.total,
+      rx: m.rxT,
+      tx: m.txT,
+      conns: m.connsT,
+      lastSeen: ts,
+      online: ts > 0 && ts >= updated - ONLINE_WINDOW
+    });
+  }
+
+  const clientList = clients.filter(function(c) { return c.total > 0; })
+    .sort(function(a, b) { return b.total - a.total; });
+  const connList = clients.filter(function(c) { return c.conns > 0; })
+    .sort(function(a, b) { return b.conns - a.conns; });
+  const rateList = clients.filter(function(c) { return c.total > 0; })
+    .map(function(c) {
+      return Object.assign({}, c, { rate: c.total / periodSecs });
+    })
+    .sort(function(a, b) { return b.rate - a.rate; });
+
+  /* 最近活跃客户端：来自 last-seen 全部主机 */
+  const activeList = [];
+  for (const mac in seenMacs) {
+    const m = macs[mac];
+    const hi = hostInfo(mac, m ? m.ip : '');
+    const ts = seenMacs[mac];
+    activeList.push({
+      mac: mac,
+      ip: hi.ip || (m ? m.ip : '') || '',
+      name: hi.name || '',
+      lastSeen: ts,
+      online: ts >= updated - ONLINE_WINDOW
+    });
+  }
+  activeList.sort(function(a, b) { return (b.lastSeen || 0) - (a.lastSeen || 0); });
+
+  /* 迷你折线：daily-history 最近 30 天 */
+  const days = (L.isObject(H.daily) && Array.isArray(H.daily.days)) ? H.daily.days.slice(-30) : [];
+  const spark = { total: [], v4: [], v6: [], down: [], up: [], hosts: [] };
+  const downRatio = totalToday > 0 ? down / totalToday : 0.9;
+  for (const d of days) {
+    const b = Number(d.bytes) || 0;
+    let d4 = 0, d6 = 0, has = false;
+    if (Array.isArray(d.breakdown)) {
+      for (const x of d.breakdown) {
+        if (!Array.isArray(x)) continue;
+        if (x.length >= 4 && x[3] !== null && x[3] !== undefined) { d4 += Number(x[3]) || 0; has = true; }
+        if (x.length >= 5 && x[4] !== null && x[4] !== undefined) { d6 += Number(x[4]) || 0; has = true; }
+      }
+    }
+    if (!has) {
+      d4 = b * (totalToday > 0 ? v4 / totalToday : 0.97);
+      d6 = b * (totalToday > 0 ? v6 / totalToday : 0.03);
+    }
+    spark.total.push(b);
+    spark.v4.push(d4);
+    spark.v6.push(d6);
+    spark.down.push(b * downRatio);
+    spark.up.push(b * (1 - downRatio));
+    spark.hosts.push(Number(d.hosts) || 0);
+  }
+
+  return {
+    isToday: isToday,
+    period: H.period,
+    now: now,
+    updated: updated,
+    periodSecs: periodSecs,
+    stats: {
+      total: totalToday,
+      down: down,
+      up: up,
+      v4: v4,
+      v6: v6,
+      conns: conns,
+      online: online,
+      hostCount: hostCount
+    },
+    clientList: clientList,
+    protoList: protoList,
+    connList: connList,
+    rateList: rateList,
+    activeList: activeList,
+    spark: spark
+  };
+}
+
+/* ---------- 渲染 ---------- */
+
+function clientTip(it, m) {
+  const lastTxt = it.lastSeen
+    ? fmtAgo(it.lastSeen, m.now) + (it.online ? ' · 在线' : ' · 离线')
+    : '未知';
+  return '<h4>客户端详情</h4>' +
+    '<p>地址：' + esc(it.ip || '—') + '</p>' +
+    '<p>主机名：' + esc(it.name || '未知设备') + '</p>' +
+    '<p>MAC：' + esc(it.mac) + '</p>' +
+    '<p>流量：' + fmtBytes(it.total) + '（下载 ' + fmtBytes(it.rx) + ' / 上传 ' + fmtBytes(it.tx) + '）</p>' +
+    '<p>连接数：' + fmtInt(it.conns) + '</p>' +
+    '<p>最后在线：' + esc(lastTxt) + '</p>';
+}
+
+function rankRow(o) {
+  return '<div class="nd-row">' +
+    '<span class="nd-ico">' + o.icon + '</span>' +
+    '<div class="nd-main">' +
+      '<div class="nd-rtitle">' + esc(o.title) + '</div>' +
+      (o.sub ? '<div class="nd-rsub">' + esc(o.sub) + '</div>' : '') +
+    '</div>' +
+    '<span class="nd-num">' + o.num + '<em>(' + o.pct + ')</em></span>' +
+    '<span class="nd-bar"><i style="width:' + Math.max(0, Math.min(100, o.bar)).toFixed(1) + '%"></i></span>' +
+    '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+    (o.tip ? '<div class="nd-tip">' + o.tip + '</div>' : '') +
+  '</div>';
+}
+
+function moreBtn(card, list, expanded) {
+  if (list.length <= TOP_N)
+    return '';
+  return '<button type="button" class="nd-more" data-act="more" data-card="' + card + '">' +
+    (expanded ? '收起' : '显示更多') + '</button>';
+}
+
+function renderKpis(m) {
+  const s = m.stats;
+  const totalP = fmtParts(s.total);
+  const items = [
+    { key: 'total', label: m.isToday ? '今日总流量' : '周期总流量', num: totalP.num, unit: totalP.unit, pct: '',
+      pctCls: '', color: '#6b7280', labelCls: 'nd-c-dark', vals: m.spark.total },
+    { key: 'v4', label: 'IPv4 流量', num: fmtParts(s.v4).num, unit: fmtParts(s.v4).unit,
+      pct: pctStr(s.total > 0 ? s.v4 / s.total : 0), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
+    { key: 'v6', label: 'IPv6 流量', num: fmtParts(s.v6).num, unit: fmtParts(s.v6).unit,
+      pct: pctStr(s.total > 0 ? s.v6 / s.total : 0), pctCls: 'nd-c-purple', color: '#8b6cd6', labelCls: 'nd-c-purple', vals: m.spark.v6 },
+    { key: 'down', label: '下载流量', num: fmtParts(s.down).num, unit: fmtParts(s.down).unit,
+      pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#1e9e6a', labelCls: 'nd-c-green', vals: m.spark.down },
+    { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
+      pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#de8b09', labelCls: 'nd-c-orange', vals: m.spark.up },
+    { key: 'online', label: '在线主机', num: String(s.online), unit: '台',
+      pct: pctStr(s.hostCount > 0 ? s.online / s.hostCount : 0), pctCls: 'nd-c-purple', color: '#8b6cd6', labelCls: 'nd-c-purple', vals: m.spark.hosts }
+  ];
+  let html = '<section class="nd-kpis">';
+  for (const it of items) {
+    html += '<div class="nd-kpi-wrap">' +
+      '<div class="nd-card nd-kpi">' +
+        '<div class="nd-kpi-top">' +
+          '<span class="nd-kpi-num">' + esc(it.num) + '<small>' + esc(it.unit) + '</small></span>' +
+          (it.pct ? '<span class="nd-kpi-pct ' + it.pctCls + '">' + esc(it.pct) + '</span>' : '') +
+        '</div>' +
+        sparkSvg(it.vals, it.color, 'nd-g-' + it.key) +
+      '</div>' +
+      '<div class="nd-kpi-label ' + it.labelCls + '">' + esc(it.label) + '</div>' +
+    '</div>';
+  }
+  html += '</section>';
+  return html;
+}
+
+function renderTotalCard(m) {
+  const s = m.stats;
+  const p = function(v) { return pctStr(s.total > 0 ? v / s.total : 0); };
+  const bar = function(v) { return s.total > 0 ? Math.min(100, v / s.total * 100) : 0; };
+  const row = function(icon, name, val, em, width, color) {
+    return '<div class="nd-stat-row">' +
+      '<span class="nd-stat-ico">' + icon + '</span>' +
+      '<span class="nd-stat-name">' + esc(name) + '</span>' +
+      '<span class="nd-stat-val">' + val + (em ? '<em>' + esc(em) + '</em>' : '') + '</span>' +
+      '<span class="nd-bar"><i style="width:' + width.toFixed(1) + '%' + (color ? ';background:' + color : '') + '"></i></span>' +
+    '</div>';
+  };
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">总流量</h3>' +
+    row(ICON_SWAP, '总流量', fmtBytes(s.total), '(合计)', 100, '#5b7fb8') +
+    row(ICON_DOWN, '下载流量', fmtBytes(s.down), '(' + p(s.down) + ')', bar(s.down), '#1e9e6a') +
+    row(ICON_UP, '上传流量', fmtBytes(s.up), '(' + p(s.up) + ')', bar(s.up), '#de8b09') +
+    row(ICON_V4, 'IPv4 流量', fmtBytes(s.v4), '(' + p(s.v4) + ')', bar(s.v4), '') +
+    row(ICON_V6, 'IPv6 流量', fmtBytes(s.v6), '(' + p(s.v6) + ')', bar(s.v6), '') +
+    row(ICON_CONN, '连接数', fmtInt(s.conns), '', 100, '') +
+    '<div class="nd-divider"></div>' +
+    '<div class="nd-stat-row nd-stat-foot">' +
+      '<span class="nd-stat-ico">' + ICON_CLOCK + '</span>' +
+      '<span class="nd-stat-name">平均速率</span>' +
+      '<span class="nd-stat-val">' + fmtRate(s.total / m.periodSecs) + '</span>' +
+    '</div>' +
+  '</div>';
+  return html;
+}
+
+function renderClientsCard(m) {
+  const expanded = !!H.expanded.clients;
+  const list = expanded ? m.clientList.slice(0, MAX_ROWS) : m.clientList.slice(0, TOP_N);
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">客户端排行</h3>' +
+    '<div class="nd-rank-head"><span>客户端</span><span>流量</span></div>';
+  if (!list.length) {
+    html += '<div class="nd-empty">暂无客户端流量数据</div>';
+  } else {
+    for (const it of list) {
+      const ratio = m.stats.total > 0 ? it.total / m.stats.total : 0;
+      html += rankRow({
+        icon: ICON_CLIENT,
+        title: it.ip || it.mac,
+        sub: it.name || '未知设备',
+        num: fmtBytes(it.total),
+        pct: pctStr(ratio),
+        bar: ratio * 100,
+        tip: clientTip(it, m)
+      });
+    }
+  }
+  html += moreBtn('clients', m.clientList, expanded) + '</div>';
+  return html;
+}
+
+function renderProtoCard(m) {
+  const expanded = !!H.expanded.proto;
+  const list = expanded ? m.protoList.slice(0, MAX_ROWS) : m.protoList.slice(0, TOP_N);
+  const totalProto = m.protoList.reduce(function(n, p) { return n + p.bytes; }, 0);
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">应用层协议排行</h3>' +
+    '<div class="nd-rank-head"><span>协议</span><span>流量</span></div>';
+  if (!list.length) {
+    html += '<div class="nd-empty">暂无协议统计数据</div>';
+  } else {
+    for (const it of list) {
+      const ratio = totalProto > 0 ? it.bytes / totalProto : 0;
+      const badge = it.name === '其他' ? '…' : esc(it.name.charAt(0).toUpperCase());
+      const tip = '<h4>协议详情</h4>' +
+        '<p>协议：' + esc(it.name) + '</p>' +
+        '<p>流量：' + fmtBytes(it.bytes) + '（' + pctStr(ratio) + '）</p>' +
+        '<p>连接数：' + fmtInt(it.conns) + '</p>';
+      html += '<div class="nd-row">' +
+        '<span class="nd-proto-ico" style="background:' + protoColor(it.name) + '">' + badge + '</span>' +
+        '<div class="nd-main">' +
+          '<div class="nd-rtitle">' + esc(it.name) + '</div>' +
+          '<div class="nd-rsub">' + fmtInt(it.conns) + ' 次连接</div>' +
+        '</div>' +
+        '<span class="nd-num">' + fmtBytes(it.bytes) + '<em>(' + pctStr(ratio) + ')</em></span>' +
+        '<span class="nd-bar"><i style="width:' + (ratio * 100).toFixed(1) + '%"></i></span>' +
+        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+        '<div class="nd-tip">' + tip + '</div>' +
+      '</div>';
+    }
+  }
+  html += moreBtn('proto', m.protoList, expanded) + '</div>';
+  return html;
+}
+
+function renderConnCard(m) {
+  const expanded = !!H.expanded.conn;
+  const list = expanded ? m.connList.slice(0, MAX_ROWS) : m.connList.slice(0, TOP_N);
+  const totalConns = m.connList.reduce(function(n, c) { return n + c.conns; }, 0);
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">连接数排行</h3>' +
+    '<div class="nd-rank-head"><span>客户端</span><span>连接数</span></div>';
+  if (!list.length) {
+    html += '<div class="nd-empty">暂无连接数据</div>';
+  } else {
+    for (const it of list) {
+      const ratio = totalConns > 0 ? it.conns / totalConns : 0;
+      html += rankRow({
+        icon: ICON_LINK,
+        title: it.ip || it.mac,
+        sub: it.name || '未知设备',
+        num: fmtInt(it.conns),
+        pct: pctStr(ratio),
+        bar: ratio * 100,
+        tip: clientTip(it, m)
+      });
+    }
+  }
+  html += moreBtn('conn', m.connList, expanded) + '</div>';
+  return html;
+}
+
+function renderActiveCard(m) {
+  const expanded = !!H.expanded.active;
+  const list = expanded ? m.activeList.slice(0, MAX_ROWS) : m.activeList.slice(0, TOP_N);
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">最近活跃客户端</h3>' +
+    '<div class="nd-rank-head"><span>客户端</span><span>最后在线</span></div>';
+  if (!list.length) {
+    html += '<div class="nd-empty">暂无活跃记录</div>';
+  } else {
+    for (const it of list) {
+      const title = it.name || it.ip || it.mac;
+      const sub = it.name ? (it.ip || it.mac) : '';
+      html += '<div class="nd-row">' +
+        '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
+        '<div class="nd-main">' +
+          '<div class="nd-rtitle">' + esc(title) + '</div>' +
+          (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
+        '</div>' +
+        '<span class="nd-num">' + esc(fmtAgo(it.lastSeen, m.now)) +
+          '<em class="' + (it.online ? 'nd-online' : 'nd-offline') + '">' + (it.online ? '在线' : '离线') + '</em></span>' +
+        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+      '</div>';
+    }
+  }
+  html += moreBtn('active', m.activeList, expanded) + '</div>';
+  return html;
+}
+
+function renderRateCard(m) {
+  const expanded = !!H.expanded.rate;
+  const list = expanded ? m.rateList.slice(0, MAX_ROWS) : m.rateList.slice(0, TOP_N);
+  let html = '<div class="nd-card">' +
+    '<h3 class="nd-card-title">客户端平均速率</h3>' +
+    '<div class="nd-rank-head"><span>客户端</span><span>平均速率</span></div>';
+  if (!list.length) {
+    html += '<div class="nd-empty">暂无速率数据</div>';
+  } else {
+    for (const it of list) {
+      const title = it.name || it.ip || it.mac;
+      const sub = it.name ? (it.ip || it.mac) : '';
+      html += '<div class="nd-row">' +
+        '<span class="nd-ico">' + ICON_CLIENT + '</span>' +
+        '<div class="nd-main">' +
+          '<div class="nd-rtitle">' + esc(title) + '</div>' +
+          (sub ? '<div class="nd-rsub">' + esc(sub) + '</div>' : '') +
+        '</div>' +
+        '<span class="nd-num">' + esc(fmtRate(it.rate)) + '</span>' +
+        '<span class="nd-rowdots">' + ICON_DOTS + '</span>' +
+      '</div>';
+    }
+  }
+  html += moreBtn('rate', m.rateList, expanded) + '</div>';
+  return html;
+}
+
+function renderPage() {
+  if (!rootEl)
+    return;
+  const m = computeModel();
+  const s = m.stats;
+
+  let periodOpts = '<option value="today"' + (H.period === 'today' ? ' selected' : '') + '>今日</option>';
+  for (const p of H.periods) {
+    periodOpts += '<option value="' + esc(p) + '"' + (H.period === p ? ' selected' : '') + '>' + esc(p) + ' 起</option>';
+  }
+
+  const html =
+    '<div class="nd-head">' +
+      '<div class="nd-head-left">' +
+        '<h2 class="nd-title">流量监控</h2>' +
+        '<button type="button" class="nd-switch' + (H.running ? ' on' : '') + '" data-act="toggle" title="' +
+          (H.running ? '点击停用流量统计' : '点击启用流量统计') + '"><i></i></button>' +
+        '<button type="button" class="nd-dots" data-act="menu" title="更多操作">' + ICON_DOTS + '</button>' +
+        '<div class="nd-menu" id="nd-menu" hidden>' +
+          '<button type="button" class="nd-menu-item nd-danger" data-act="reset">清除所有数据</button>' +
+          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/display') + '">详细统计</a>' +
+          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/config') + '">配置</a>' +
+          '<a class="nd-menu-item" href="' + L.url('admin/services/nlbw/backup') + '">备份</a>' +
+        '</div>' +
+      '</div>' +
+      '<div class="nd-head-right">' +
+        '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
+        '<select class="nd-period" id="nd-period">' + periodOpts + '</select>' +
+      '</div>' +
+    '</div>' +
+    renderKpis(m) +
+    '<section class="nd-grid">' +
+      renderTotalCard(m) +
+      renderClientsCard(m) +
+      renderProtoCard(m) +
+      renderConnCard(m) +
+      renderActiveCard(m) +
+      renderRateCard(m) +
+    '</section>';
+
+  rootEl.innerHTML = html;
+}
+
+/* ---------- 交互 ---------- */
+
+function setLoading(on) {
+  if (rootEl)
+    rootEl.classList.toggle('nd-loading', !!on);
+}
+
+function reloadData() {
+  if (H.refreshing)
+    return Promise.resolve();
+  H.refreshing = true;
+  setLoading(true);
+  return loadAll().then(function() {
+    if (H.period !== 'today')
+      return loadPeriodData(H.period);
+  }).then(function() {
+    H.refreshing = false;
+    setLoading(false);
+    renderPage();
+  }).catch(function(err) {
+    H.refreshing = false;
+    setLoading(false);
+    ui.addNotification(null, E('p', '刷新统计数据失败：' + esc(err && err.message || err)));
+  });
+}
+
+function toggleService() {
+  const wasRunning = H.running;
+  const cmd = wasRunning ? 'stop' : 'start';
+  const title = wasRunning ? '停用流量统计' : '启用流量统计';
+  ui.showModal(title, [
+    E('p', wasRunning ? '停用后将暂停流量统计，已有统计数据会保留。' : '启用后将恢复流量统计。'),
+    E('div', { 'class': 'right', 'style': 'margin-top:12px' }, [
+      E('button', { 'class': 'btn', 'click': ui.hideModal }, '取消'),
+      E('button', { 'class': 'cbi-button cbi-button-action', 'click': function() {
+        ui.hideModal();
+        fs.exec(ACTION, [ cmd ]).then(function(res) {
+          if (!res || res.code != 0)
+            throw new Error((res && (res.stderr || res.stdout)) || '操作失败');
+          H.running = !wasRunning;
+          renderPage();
+          ui.addNotification(null, E('p', H.running ? '已启用流量统计' : '已停用流量统计'));
+        }).catch(function(err) {
+          ui.addNotification(null, E('p', '操作失败：' + esc(err && err.message || err)));
+        });
+      } }, wasRunning ? '停用' : '启用')
+    ])
+  ]);
+}
+
+function doReset() {
+  const menu = document.getElementById('nd-menu');
+  if (menu) menu.hidden = true;
+  if (!window.confirm('确定清除所有流量统计数据并重新计数吗？此操作不可恢复。'))
+    return;
+  fs.exec(ACTION, [ 'reset-all' ]).then(function(res) {
+    if (!res || res.code != 0)
+      throw new Error((res && (res.stderr || res.stdout)) || '清除失败');
+    window.location.reload(true);
+  }).catch(function(err) {
+    ui.addNotification(null, E('p', '清除所有数据失败：' + esc(err && err.message || err)));
+  });
+}
+
+function onRootClick(ev) {
+  const t = ev.target && ev.target.closest ? ev.target.closest('[data-act]') : null;
+  if (!t)
+    return;
+  const act = t.getAttribute('data-act');
+  if (act === 'refresh') {
+    ev.preventDefault();
+    reloadData();
+  } else if (act === 'toggle') {
+    ev.preventDefault();
+    toggleService();
+  } else if (act === 'menu') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const menu = document.getElementById('nd-menu');
+    if (menu) menu.hidden = !menu.hidden;
+  } else if (act === 'reset') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    doReset();
+  } else if (act === 'more') {
+    ev.preventDefault();
+    const card = t.getAttribute('data-card');
+    H.expanded[card] = !H.expanded[card];
+    renderPage();
+  }
+}
+
+function onRootChange(ev) {
+  if (ev.target && ev.target.id === 'nd-period') {
+    const p = ev.target.value;
+    if (p === H.period)
+      return;
+    H.period = p;
+    H.expanded = {};
+    setLoading(true);
+    loadPeriodData(p).then(function() {
+      setLoading(false);
+      renderPage();
+    }).catch(function(err) {
+      setLoading(false);
+      ui.addNotification(null, E('p', '切换统计周期失败：' + esc(err && err.message || err)));
+    });
+  }
+}
+
+return view.extend({
+  load: function() {
+    return loadAll();
+  },
+
+  render: function() {
+    if (!document.getElementById('nd-style')) {
+      const st = document.createElement('style');
+      st.id = 'nd-style';
+      st.textContent = CSS;
+      document.head.appendChild(st);
+    }
+    rootEl = E('div', { 'class': 'nd-page', 'id': 'nd-root' });
+    rootEl.addEventListener('click', onRootClick);
+    rootEl.addEventListener('change', onRootChange);
+    if (!menuBound) {
+      menuBound = true;
+      document.addEventListener('click', function() {
+        const menu = document.getElementById('nd-menu');
+        if (menu) menu.hidden = true;
+      });
+    }
+    renderPage();
+    return rootEl;
+  },
+
+  handleSaveApply: null,
+  handleSave: null,
+  handleReset: null
+});

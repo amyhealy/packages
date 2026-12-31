@@ -122,6 +122,25 @@ case "$1" in
 		exec /usr/libexec/nlbwmon-today history
 	;;
 
+	status)
+		if /etc/init.d/nlbwmon running 2>/dev/null; then
+			printf '{ "running": true }\n'
+		else
+			printf '{ "running": false }\n'
+		fi
+	;;
+
+	start)
+		/etc/init.d/nlbwmon start
+		sleep 1
+		printf '{ "running": true }\n'
+	;;
+
+	stop)
+		/etc/init.d/nlbwmon stop
+		printf '{ "running": false }\n'
+	;;
+
 	reset-all)
 		dbdir=$(uci -q get nlbwmon.@nlbwmon[0].database_directory)
 		[ -n "$dbdir" ] || dbdir="/var/lib/nlbwmon"
@@ -157,7 +176,7 @@ case "$1" in
 	;;
 
 	*)
-		echo "Usage: $0 {commit|download|periods|restore|today-baseline|last-seen|daily-history|reset-all}" >&2
+		echo "Usage: $0 {commit|download|periods|restore|today-baseline|last-seen|daily-history|reset-all|status|start|stop}" >&2
 		exit 1
 	;;
 esac

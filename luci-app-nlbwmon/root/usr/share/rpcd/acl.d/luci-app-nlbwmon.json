@@ -29,6 +29,9 @@
 				],
 				"/usr/libexec/nlbwmon-action daily-history": [
 					"exec"
+				],
+				"/usr/libexec/nlbwmon-action status": [
+					"exec"
 				]
 			},
 			"ubus": {
@@ -63,6 +66,12 @@
 				],
 				"/usr/share/nlbwmon/protocols": [
 					"write"
+				],
+				"/usr/libexec/nlbwmon-action start": [
+					"exec"
+				],
+				"/usr/libexec/nlbwmon-action stop": [
+					"exec"
 				]
 			},
 			"ubus": {
