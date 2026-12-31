@@ -1590,7 +1590,7 @@ function renderKpis(m) {
     { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
       pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
     { key: 'hosts', label: '在线主机', num: String(s.online), unit: '台',
-      pct: pctStr(s.hostCount > 0 ? s.online / s.hostCount : 0), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
+      pct: '', pctCls: '', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
   let html = '<section class="nd-kpis">';
   for (const it of items) {
