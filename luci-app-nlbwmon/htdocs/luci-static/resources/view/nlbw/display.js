@@ -319,15 +319,23 @@ function formatCompactNum(n) {
 }
 
 /* 服务端把每个 MAC 最近一次被观察到在线的时刻存成 Unix 时间戳；
- * 页面按本地时间显示成 YY/MM/DD HH:MM:SS（日期用斜杠、时间用冒号分隔）；
- * 超过 3 天（259200 秒）没有再连接的显示 `-`。 */
-const LAST_SEEN_MAX_AGE = 3 * 86400;
+ * 页面按本地时间显示成 YY/MM/DD HH:MM:SS（日期用斜杠、时间用冒号分隔）。
+ * 早期版本对超过 3 天或无记录的主机显示 `-`，现统一显示具体时间：
+ * 有记录时显示真实最后一次在线时间（不限天数）；没有采样记录时退回最近一次
+ * last-seen 采样时间（lastSeenData.updated），避免出现 `-`。 */
+function lastSeenFallbackTs() {
+	if (typeof lastSeenData === 'object' && lastSeenData && Number(lastSeenData.updated) > 0)
+		return Number(lastSeenData.updated);
+	return Math.floor(Date.now() / 1000);
+}
+function lastSeenTsOf(mac) {
+	const ts = Number((lastSeenData && lastSeenData.hosts && lastSeenData.hosts[mac]) || 0);
+	return ts > 0 ? ts : lastSeenFallbackTs();
+}
 function formatLastSeen(ts) {
 	ts = Number(ts) || 0;
 	if (ts <= 0)
-		return '-';
-	if (Date.now() / 1000 - ts > LAST_SEEN_MAX_AGE)
-		return '-';
+		ts = lastSeenFallbackTs();
 	const d = new Date(ts * 1000);
 	const p = function(n) { return (n < 10 ? '0' : '') + n; };
 	return p(d.getFullYear() % 100) + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' +
@@ -1930,7 +1938,6 @@ return view.extend({
 			todayConns[cmac] = (base > 0 && cur < base) ? cur : Math.max(0, cur - base);
 		}
 
-		const lastSeenHosts = (L.isObject(lastSeenData) && L.isObject(lastSeenData.hosts)) ? lastSeenData.hosts : {};
 		const hostColors = buildHostColorMap();
 		const rowColors = [];
 		const rows = [];
@@ -1969,7 +1976,7 @@ return view.extend({
 				[ rec.rx_pkts,  '%1000.2mP'.format(rec.rx_pkts)  ],
 				[ rec.tx_bytes, formatDailyBytes(rec.tx_bytes) ],
 				[ rec.tx_pkts,  '%1000.2mP'.format(rec.tx_pkts)  ],
-				[ lastSeenHosts[mac] || 0, formatLastSeen(lastSeenHosts[mac]) ]
+				[ lastSeenTsOf(mac), formatLastSeen(lastSeenTsOf(mac)) ]
 			]);
 		}
 
