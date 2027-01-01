@@ -193,12 +193,13 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 
 /* 顶部指标卡 */
 .nd-kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
-.nd-kpi-wrap { min-width: 0; }
+.nd-kpi-wrap { min-width: 0; container-type: inline-size; }
 .nd-kpi { padding: 14px 16px 8px; height: 126px; display: flex; flex-direction: column; }
 .nd-kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
-.nd-kpi-num { font-size: 28px; line-height: 1.4; font-weight: 400; color: var(--nd-text); letter-spacing: 0; white-space: nowrap; }
-.nd-kpi-num small { font-size: 16px; font-weight: 400; color: var(--nd-sub); margin-left: 3px; letter-spacing: 0; }
-.nd-kpi-pct { font-size: 16px; font-weight: 400; margin-top: 4px; white-space: nowrap; }
+/* 数值与百分比保留两位小数，字号随卡片宽度收缩，窄屏下也不会挤压或溢出 */
+.nd-kpi-num { font-size: clamp(14px, calc(15.5cqi - 6px), 28px); line-height: 1.4; font-weight: 400; color: var(--nd-text); letter-spacing: 0; white-space: nowrap; }
+.nd-kpi-num small { font-size: 0.571em; font-weight: 400; color: var(--nd-sub); margin-left: 0.107em; letter-spacing: 0; }
+.nd-kpi-pct { font-size: clamp(9px, calc(8.85cqi - 3.4px), 16px); font-weight: 400; margin-top: 4px; white-space: nowrap; }
 .nd-kpi-note { font-size: 13px; font-weight: 400; line-height: 20px; margin-top: 4px; color: var(--nd-sub); white-space: nowrap; }
 .nd-spark-wrap { position: relative; margin-top: auto; height: 36px; }
 .nd-spark { width: 100%; height: 100%; display: block; overflow: visible; }
@@ -539,11 +540,20 @@ function refreshModeDef(v) {
   return REFRESH_MODES[0];
 }
 
-function fmtParts(bytes) {
+function fmtParts(bytes, fixed2) {
   bytes = Math.max(0, Number(bytes) || 0);
   const units = [ 'B', 'KB', 'MB', 'GB', 'TB' ];
   let i = 0, v = bytes;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  /* fixed2：顶部指标卡使用，固定保留两位小数（进位到 1024 时自动升一级单位） */
+  if (fixed2) {
+    let num = v.toFixed(2);
+    while (Number(num) >= 1024 && i < units.length - 1) {
+      v /= 1024; i++;
+      num = v.toFixed(2);
+    }
+    return { num: num, unit: units[i] };
+  }
   let num;
   if (i === 0) num = String(Math.round(v));
   else if (v >= 100) num = v.toFixed(0);
@@ -554,6 +564,12 @@ function fmtParts(bytes) {
 
 function fmtBytes(b) {
   const p = fmtParts(b);
+  return p.num + ' ' + p.unit;
+}
+
+/* 固定两位小数的流量文本（顶部指标卡迷你折线提示用） */
+function fmtBytes2(b) {
+  const p = fmtParts(b, true);
   return p.num + ' ' + p.unit;
 }
 
@@ -585,16 +601,16 @@ function pctStr(ratio) {
   return v.toFixed(1).replace(/\.0$/, '') + '%';
 }
 
-/* 顶部指标卡百分比：统一保留一位小数，成对项目按互补取整保证合计恰为 100.0% */
-function pctTenthsStr(tenths) {
-  tenths = Math.max(0, Math.min(1000, Math.round(Number(tenths) || 0)));
-  return (tenths / 10).toFixed(1) + '%';
+/* 顶部指标卡百分比：统一保留两位小数，成对项目按互补取整保证合计恰为 100.00% */
+function pctHundredthsStr(hundredths) {
+  hundredths = Math.max(0, Math.min(10000, Math.round(Number(hundredths) || 0)));
+  return (hundredths / 100).toFixed(2) + '%';
 }
 
-function splitPctTenths(part, total) {
+function splitPctHundredths(part, total) {
   if (!(total > 0)) return [ 0, 0 ];
-  const first = Math.max(0, Math.min(1000, Math.round(part / total * 1000)));
-  return [ first, 1000 - first ];
+  const first = Math.max(0, Math.min(10000, Math.round(part / total * 10000)));
+  return [ first, 10000 - first ];
 }
 
 function fmtAgo(ts, now) {
@@ -1872,20 +1888,24 @@ function rateRows(list, m) {
 
 function renderKpis(m) {
   const s = m.stats;
-  const totalP = fmtParts(s.total);
-  const downPct = splitPctTenths(s.down, s.total);
-  const famPct = splitPctTenths(s.v4, s.total);
+  const totalP = fmtParts(s.total, true);
+  const upP = fmtParts(s.up, true);
+  const downP = fmtParts(s.down, true);
+  const v4P = fmtParts(s.v4, true);
+  const v6P = fmtParts(s.v6, true);
+  const downPct = splitPctHundredths(s.down, s.total);
+  const famPct = splitPctHundredths(s.v4, s.total);
   const items = [
     { key: 'total', label: m.totalLabel, num: totalP.num, unit: totalP.unit, pct: '',
       pctCls: '', color: '#6b7280', labelCls: 'nd-c-dark', vals: m.spark.total },
-    { key: 'up', label: '上行流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
-      pct: pctTenthsStr(downPct[1]), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
-    { key: 'down', label: '下行流量', num: fmtParts(s.down).num, unit: fmtParts(s.down).unit,
-      pct: pctTenthsStr(downPct[0]), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
-    { key: 'v4', label: 'IPv4 流量', num: fmtParts(s.v4).num, unit: fmtParts(s.v4).unit,
-      pct: pctTenthsStr(famPct[0]), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
-    { key: 'v6', label: 'IPv6 流量', num: fmtParts(s.v6).num, unit: fmtParts(s.v6).unit,
-      pct: pctTenthsStr(famPct[1]), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.v6 },
+    { key: 'up', label: '上行流量', num: upP.num, unit: upP.unit,
+      pct: pctHundredthsStr(downPct[1]), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
+    { key: 'down', label: '下行流量', num: downP.num, unit: downP.unit,
+      pct: pctHundredthsStr(downPct[0]), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
+    { key: 'v4', label: 'IPv4 流量', num: v4P.num, unit: v4P.unit,
+      pct: pctHundredthsStr(famPct[0]), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
+    { key: 'v6', label: 'IPv6 流量', num: v6P.num, unit: v6P.unit,
+      pct: pctHundredthsStr(famPct[1]), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.v6 },
     { key: 'hosts', label: '在线客户端', num: String(s.online), unit: '台',
       pct: '', pctCls: '', note: '最多 ' + s.peakOnline + ' 台', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
@@ -2582,7 +2602,7 @@ function onSparkMove(ev) {
   tip.querySelector('.nd-st-date').textContent = tipDate;
   /* 在线客户端曲线：日粒度取当天最大同时在线数，提示里标明「最多」以区别于当前在线数 */
   const dayPoint = key === 'hosts' && !/[0-9][0-9]:[0-9][0-9]$/.test(tipDate);
-  tip.querySelector('.nd-st-val').textContent = isNil ? '无数据' : (key === 'hosts' ? (dayPoint ? '最多 ' : '') + fmtInt(curVal) + ' 台' : fmtBytes(curVal));
+  tip.querySelector('.nd-st-val').textContent = isNil ? '无数据' : (key === 'hosts' ? (dayPoint ? '最多 ' : '') + fmtInt(curVal) + ' 台' : fmtBytes2(curVal));
 
   tip.style.display = 'block';
   const cardRect = card.getBoundingClientRect();
