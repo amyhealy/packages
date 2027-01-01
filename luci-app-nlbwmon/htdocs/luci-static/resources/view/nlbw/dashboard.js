@@ -409,8 +409,8 @@ const SORT_DEFS = {
     { key: 'v4', label: 'IPv4流量', type: 'num', dir: 'desc' },
     { key: 'v6', label: 'IPv6流量', type: 'num', dir: 'desc' },
     { key: 'conns', label: '连接数', type: 'num', dir: 'desc' },
-    { key: 'rx', label: '下载流量', type: 'num', dir: 'desc' },
-    { key: 'tx', label: '上传流量', type: 'num', dir: 'desc' },
+    { key: 'rx', label: '下行流量', type: 'num', dir: 'desc' },
+    { key: 'tx', label: '上行流量', type: 'num', dir: 'desc' },
     { key: 'name', label: '客户端名称', type: 'str', dir: 'asc' }
   ] },
   proto: { def: { key: 'bytes', dir: 'desc' }, keys: [
@@ -567,6 +567,18 @@ function pctStr(ratio) {
   const v = ratio * 100;
   if (v >= 10 || v === 0) return Math.round(v) + '%';
   return v.toFixed(1).replace(/\.0$/, '') + '%';
+}
+
+/* 顶部指标卡百分比：统一保留一位小数，成对项目按互补取整保证合计恰为 100.0% */
+function pctTenthsStr(tenths) {
+  tenths = Math.max(0, Math.min(1000, Math.round(Number(tenths) || 0)));
+  return (tenths / 10).toFixed(1) + '%';
+}
+
+function splitPctTenths(part, total) {
+  if (!(total > 0)) return [ 0, 0 ];
+  const first = Math.max(0, Math.min(1000, Math.round(part / total * 1000)));
+  return [ first, 1000 - first ];
 }
 
 function fmtAgo(ts, now) {
@@ -1838,17 +1850,19 @@ function rateRows(list, m) {
 function renderKpis(m) {
   const s = m.stats;
   const totalP = fmtParts(s.total);
+  const downPct = splitPctTenths(s.down, s.total);
+  const famPct = splitPctTenths(s.v4, s.total);
   const items = [
     { key: 'total', label: m.totalLabel, num: totalP.num, unit: totalP.unit, pct: '',
       pctCls: '', color: '#6b7280', labelCls: 'nd-c-dark', vals: m.spark.total },
+    { key: 'up', label: '上行流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
+      pct: pctTenthsStr(downPct[1]), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
+    { key: 'down', label: '下行流量', num: fmtParts(s.down).num, unit: fmtParts(s.down).unit,
+      pct: pctTenthsStr(downPct[0]), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
     { key: 'v4', label: 'IPv4 流量', num: fmtParts(s.v4).num, unit: fmtParts(s.v4).unit,
-      pct: pctStr(s.total > 0 ? s.v4 / s.total : 0), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
+      pct: pctTenthsStr(famPct[0]), pctCls: 'nd-c-blue', color: '#3b82f6', labelCls: 'nd-c-blue', vals: m.spark.v4 },
     { key: 'v6', label: 'IPv6 流量', num: fmtParts(s.v6).num, unit: fmtParts(s.v6).unit,
-      pct: pctStr(s.total > 0 ? s.v6 / s.total : 0), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.v6 },
-    { key: 'down', label: '下载流量', num: fmtParts(s.down).num, unit: fmtParts(s.down).unit,
-      pct: pctStr(s.total > 0 ? s.down / s.total : 0), pctCls: 'nd-c-green', color: '#67b279', labelCls: 'nd-c-green', vals: m.spark.down },
-    { key: 'up', label: '上传流量', num: fmtParts(s.up).num, unit: fmtParts(s.up).unit,
-      pct: pctStr(s.total > 0 ? s.up / s.total : 0), pctCls: 'nd-c-orange', color: '#e9653a', labelCls: 'nd-c-orange', vals: m.spark.up },
+      pct: pctTenthsStr(famPct[1]), pctCls: 'nd-c-purple', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.v6 },
     { key: 'hosts', label: '在线客户端', num: String(s.online), unit: '台',
       pct: '', pctCls: '', note: '最多 ' + s.peakOnline + ' 台', color: '#a870b2', labelCls: 'nd-c-purple', vals: m.spark.hosts }
   ];
@@ -1886,8 +1900,8 @@ function renderTotalCard(m) {
   let html = '<div class="nd-card">' +
     '<h3 class="nd-card-title">总流量</h3>' +
     row(ICON_SWAP, '总流量', fmtBytes(s.total), '(合计)', 100, '#5b7fb8') +
-    row(ICON_DOWN, '下载流量', fmtBytes(s.down), '(' + p(s.down) + ')', bar(s.down), '#67b279') +
-    row(ICON_UP, '上传流量', fmtBytes(s.up), '(' + p(s.up) + ')', bar(s.up), '#e9653a') +
+    row(ICON_DOWN, '下行流量', fmtBytes(s.down), '(' + p(s.down) + ')', bar(s.down), '#67b279') +
+    row(ICON_UP, '上行流量', fmtBytes(s.up), '(' + p(s.up) + ')', bar(s.up), '#e9653a') +
     row(ICON_V4, 'IPv4 流量', fmtBytes(s.v4), '(' + p(s.v4) + ')', bar(s.v4), '') +
     row(ICON_V6, 'IPv6 流量', fmtBytes(s.v6), '(' + p(s.v6) + ')', bar(s.v6), '') +
     row(ICON_CONN, '连接数', fmtInt(s.conns), '', 100, '') +
