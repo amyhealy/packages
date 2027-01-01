@@ -454,6 +454,8 @@ let H = {
   v4Ratio: 0.97,
   ipMap: {},
   refreshing: false,
+  refreshMode: 'manual',
+  refreshTimer: null,
   sort: {},
   clientMetric: 'total'   /* 客户端排行卡片展示列：total 总流量 / v4 IPv4流量 / v6 IPv6流量 */
 };
@@ -505,6 +507,20 @@ function periodOptions() {
   for (const p of H.periods)
     opts.push({ value: p, label: p + ' 起' });
   return opts;
+}
+
+/* 刷新方式：默认手动刷新，可选定时自动刷新（毫秒） */
+const REFRESH_MODES = [
+  { value: 'manual', label: '手动刷新', ms: 0 },
+  { value: '30s', label: '30秒自动刷新', ms: 30000 },
+  { value: '60s', label: '1分钟自动刷新', ms: 60000 },
+  { value: '300s', label: '5分钟自动刷新', ms: 300000 }
+];
+
+function refreshModeDef(v) {
+  for (const m of REFRESH_MODES)
+    if (m.value === v) return m;
+  return REFRESH_MODES[0];
 }
 
 function fmtParts(bytes) {
@@ -2130,6 +2146,15 @@ function renderPage() {
     '</button>';
   }
 
+  let rItems = '';
+  for (const o of REFRESH_MODES) {
+    const on = H.refreshMode === o.value;
+    rItems += '<button type="button" class="nd-dd-item' + (on ? ' on' : '') + '" data-act="refresh-mode" data-mode="' + esc(o.value) + '" role="option" aria-selected="' + (on ? 'true' : 'false') + '">' +
+      '<span class="nd-dd-mark">' + (on ? ICON_CHECK : '<i class="nd-dd-dot"></i>') + '</span>' +
+      '<span class="nd-dd-text">' + esc(o.label) + '</span>' +
+    '</button>';
+  }
+
   const html =
     '<div class="nd-head">' +
       '<div class="nd-head-left">' +
@@ -2142,7 +2167,12 @@ function renderPage() {
         '</span>' +
       '</div>' +
       '<div class="nd-head-right">' +
-        '<button type="button" class="nd-linkbtn" data-act="refresh">刷新统计数据' + ICON_REFRESH + '</button>' +
+        '<div class="nd-dd nd-rdd" id="nd-rdd">' +
+          '<button type="button" class="nd-dd-btn" data-act="rdd-toggle" aria-haspopup="listbox" aria-expanded="false" title="刷新方式">' +
+            '<span>' + esc(refreshModeDef(H.refreshMode).label) + '</span>' + ICON_CHEVRON +
+          '</button>' +
+          '<div class="nd-dd-menu" id="nd-rdd-menu" role="listbox" hidden>' + rItems + '</div>' +
+        '</div>' +
         '<div class="nd-dd" id="nd-dd">' +
           '<button type="button" class="nd-dd-btn" data-act="dd-toggle" aria-haspopup="listbox" aria-expanded="false">' +
             '<span>' + esc(periodLabel(H.period)) + '</span>' + ICON_CHEVRON +
@@ -2248,6 +2278,14 @@ function closePopups() {
     const btn = dd.querySelector('.nd-dd-btn');
     if (btn) btn.setAttribute('aria-expanded', 'false');
   }
+  const rdd = document.getElementById('nd-rdd');
+  if (rdd) {
+    rdd.classList.remove('open');
+    const rm = document.getElementById('nd-rdd-menu');
+    if (rm) rm.hidden = true;
+    const rb = rdd.querySelector('.nd-dd-btn');
+    if (rb) rb.setAttribute('aria-expanded', 'false');
+  }
 }
 
 function applySortKey(card, key) {
@@ -2263,6 +2301,39 @@ function applySortKey(card, key) {
     st.dir = kd.dir;
   }
   renderPage();
+}
+
+function clearRefreshTimer() {
+  if (H.refreshTimer) {
+    clearInterval(H.refreshTimer);
+    H.refreshTimer = null;
+  }
+}
+
+function scheduleRefreshTimer() {
+  clearRefreshTimer();
+  const def = refreshModeDef(H.refreshMode);
+  if (!def.ms)
+    return;
+  H.refreshTimer = setInterval(function() {
+    /* 离开页面后移除定时器；标签页不可见或上次刷新未完成时跳过本次 */
+    if (!document.getElementById('nd-root')) {
+      clearRefreshTimer();
+      return;
+    }
+    if (document.hidden || H.refreshing)
+      return;
+    reloadData();
+  }, def.ms);
+}
+
+function selectRefreshMode(v) {
+  const def = refreshModeDef(v);
+  closePopups();
+  H.refreshMode = def.value;
+  scheduleRefreshTimer();
+  renderPage();
+  reloadData();
 }
 
 function selectPeriod(p) {
@@ -2385,9 +2456,25 @@ function onRootClick(ev) {
   if (!t)
     return;
   const act = t.getAttribute('data-act');
-  if (act === 'refresh') {
+  if (act === 'rdd-toggle') {
     ev.preventDefault();
-    reloadData();
+    ev.stopPropagation();
+    const rdd = document.getElementById('nd-rdd');
+    const rm = document.getElementById('nd-rdd-menu');
+    if (!rdd || !rm)
+      return;
+    const willOpen = rm.hidden;
+    closePopups();
+    if (willOpen) {
+      rdd.classList.add('open');
+      rm.hidden = false;
+      const btn = rdd.querySelector('.nd-dd-btn');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
+    }
+  } else if (act === 'refresh-mode') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    selectRefreshMode(t.getAttribute('data-mode'));
   } else if (act === 'toggle') {
     ev.preventDefault();
     toggleService();
@@ -2476,11 +2563,12 @@ return view.extend({
     if (!menuBound) {
       menuBound = true;
       document.addEventListener('click', function(ev) {
-        if (ev.target && ev.target.closest && ev.target.closest('#nd-dd, #nd-mdd, #nd-menu, .nd-sort'))
+        if (ev.target && ev.target.closest && ev.target.closest('#nd-dd, #nd-rdd, #nd-mdd, #nd-menu, .nd-sort'))
           return;
         closePopups();
       });
     }
+    scheduleRefreshTimer();
     renderPage();
     return rootEl;
   },
