@@ -348,6 +348,22 @@ body.dark .nd-tip-float p, [data-theme="dark"] .nd-tip-float p { color: #8a919c;
 .nd-modal-page { max-width: none; margin: 0; padding: 0; }
 .nd-modal-head { padding: 0 2px 8px; }
 .nd-modal-list { max-height: 60vh; overflow-y: auto; padding-right: 4px; }
+/* 弹窗表格列头可点击排序：清除主题对 button 的全局样式，列头外观与卡片一致 */
+.nd-modal-page .nd-sort-head {
+  display: inline-flex !important; align-items: center; gap: 3px;
+  background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important;
+  width: auto !important; height: auto !important; min-width: 0 !important; min-height: 0 !important;
+  margin: 0 !important; padding: 0 !important; font-family: inherit !important;
+  font-size: 14px !important; font-weight: 600 !important; line-height: 20px !important;
+  color: var(--nd-text) !important; cursor: pointer !important; white-space: nowrap;
+}
+.nd-modal-page .nd-sort-head:hover { color: var(--nd-green) !important; }
+.nd-modal-page .nd-sort-head .nd-sort-arrow { display: inline-flex; color: var(--nd-green) !important; }
+.nd-modal-page .nd-sort-head .nd-sort-arrow svg { width: 13px !important; height: 13px !important; }
+.nd-mhead-grid > .nd-sort-head,
+.nd-n3head-grid > .nd-sort-head { justify-content: flex-end; }
+.nd-mhead-grid > .nd-sort-head:first-child,
+.nd-n3head-grid > .nd-sort-head:first-child { justify-content: flex-start; }
 
 /* 覆盖主题（Argon 等）对 h2/button/select 的全局样式 */
 #nd-root .nd-title { margin: 0 !important; padding: 0 !important; background: transparent !important; border: 0 !important; box-shadow: none !important; font-size: 20px !important; font-weight: 700 !important; color: #32325d !important; line-height: 22px !important; height: auto !important; letter-spacing: 0 !important; font-family: "Google Sans", "Microsoft Yahei", "WenQuanYi Micro Hei", sans-serif, "Helvetica Neue", Helvetica, "Hiragino Sans GB" !important; }
@@ -1640,6 +1656,13 @@ function sortValue(item, kd) {
   return Number(item[kd.key]) || 0;
 }
 
+/* 文本排序：客户端类按 IPv4 数值/地址比较；协议按名称比较 */
+function strCmp(card, a, b) {
+  if (card === 'proto')
+    return String((a && a.name) || '').localeCompare(String((b && b.name) || ''), 'zh-CN');
+  return clientAddrCmp(a, b);
+}
+
 function sortedList(card, list) {
   const st = sortState(card);
   if (!st || !Array.isArray(list))
@@ -1648,9 +1671,9 @@ function sortedList(card, list) {
   const sign = st.dir === 'asc' ? 1 : -1;
   return list.slice().sort(function(a, b) {
     if (kd.type === 'str')
-      return clientAddrCmp(a, b) * sign;
+      return strCmp(card, a, b) * sign;
     const d = (sortValue(a, kd) - sortValue(b, kd)) * sign;
-    return d !== 0 ? d : clientAddrCmp(a, b);
+    return d !== 0 ? d : strCmp(card, a, b);
   });
 }
 
@@ -2019,52 +2042,157 @@ const MORE_CARDS = {
   rate:    { title: '客户端平均速率', head: [ '客户端', '平均速率' ] }
 };
 
+/* 显示更多弹窗各列排序定义（与卡片排序独立）：点击列头升/降序切换 */
+const MODAL_SORT_DEFS = {
+  clients: { def: { key: 'total', dir: 'desc' }, keys: [
+    { key: 'name', label: '客户端', type: 'str', dir: 'asc' },
+    { key: 'total', label: '流量', type: 'num', dir: 'desc' },
+    { key: 'tTotal', label: '今日流量', type: 'num', dir: 'desc' },
+    { key: 'v4', label: 'IPv4流量', type: 'num', dir: 'desc' },
+    { key: 'tV4', label: '今日IPv4流量', type: 'num', dir: 'desc' },
+    { key: 'v6', label: 'IPv6流量', type: 'num', dir: 'desc' },
+    { key: 'tV6', label: '今日IPv6流量', type: 'num', dir: 'desc' },
+    { key: 'tx', label: '上行流量', type: 'num', dir: 'desc' },
+    { key: 'tTx', label: '今日上行流量', type: 'num', dir: 'desc' },
+    { key: 'rx', label: '下行流量', type: 'num', dir: 'desc' },
+    { key: 'tRx', label: '今日下行流量', type: 'num', dir: 'desc' }
+  ] },
+  proto: { def: { key: 'bytes', dir: 'desc' }, keys: [
+    { key: 'name', label: '协议', type: 'str', dir: 'asc' },
+    { key: 'bytes', label: '流量', type: 'num', dir: 'desc' },
+    { key: 'today', label: '今日流量', type: 'num', dir: 'desc' }
+  ] },
+  conn: { def: { key: 'conns', dir: 'desc' }, keys: [
+    { key: 'name', label: '客户端', type: 'str', dir: 'asc' },
+    { key: 'conns', label: '总连接数', type: 'num', dir: 'desc' },
+    { key: 'tConns', label: '今日连接数', type: 'num', dir: 'desc' }
+  ] },
+  active: { def: { key: 'lastSeen', dir: 'desc' }, keys: [
+    { key: 'name', label: '客户端', type: 'str', dir: 'asc' },
+    { key: 'lastSeen', label: '最后在线', type: 'num', dir: 'desc' }
+  ] },
+  rate: { def: { key: 'rate', dir: 'desc' }, keys: [
+    { key: 'name', label: '客户端', type: 'str', dir: 'asc' },
+    { key: 'rate', label: '平均速率', type: 'num', dir: 'desc' }
+  ] }
+};
+
+function modalSortKeyDef(card, key) {
+  const def = MODAL_SORT_DEFS[card];
+  if (!def)
+    return null;
+  for (const k of def.keys) {
+    if (k.key === key)
+      return k;
+  }
+  return def.keys[0];
+}
+
+/* 弹窗初始排序继承卡片当前排序（列名一致时），否则用弹窗默认排序 */
+function initialModalSort(card) {
+  const def = MODAL_SORT_DEFS[card];
+  const st = sortState(card);
+  if (def && st) {
+    for (const k of def.keys) {
+      if (k.key === st.key)
+        return { key: st.key, dir: st.dir };
+    }
+  }
+  return { key: def.def.key, dir: def.def.dir };
+}
+
+function sortedModalList(card, list, st) {
+  if (!Array.isArray(list) || !MODAL_SORT_DEFS[card])
+    return list || [];
+  const kd = modalSortKeyDef(card, st.key);
+  const sign = st.dir === 'asc' ? 1 : -1;
+  return list.slice().sort(function(a, b) {
+    if (kd.type === 'str')
+      return strCmp(card, a, b) * sign;
+    const d = ((Number(a && a[kd.key]) || 0) - (Number(b && b[kd.key]) || 0)) * sign;
+    return d !== 0 ? d : strCmp(card, a, b);
+  });
+}
+
+function modalSortHead(card, key, label, st) {
+  const on = st.key === key;
+  const arrow = on ? '<span class="nd-sort-arrow">' + (st.dir === 'asc' ? ICON_ARROW_UP : ICON_ARROW_DOWN) + '</span>' : '';
+  return '<button type="button" class="nd-sort-head' + (on ? ' on' : '') + '" data-modal-sort="' + esc(key) + '" title="点击按' + esc(label) + '排序">' +
+    esc(label) + arrow +
+  '</button>';
+}
+
 function openMoreModal(card) {
   const m = H.model;
   const meta = MORE_CARDS[card];
-  if (!m || !meta)
+  const def = MODAL_SORT_DEFS[card];
+  if (!m || !meta || !def)
     return;
-  let rows = '', total = 0, headHtml = '';
-  if (card === 'clients') {
-    const list = sortedList('clients', m.clientList);
-    total = list.length;
-    rows = clientModalRows(list.slice(0, MAX_ROWS), m);
-    headHtml = '<div class="nd-rank-head nd-modal-head nd-mhead-grid">' +
-      [ '客户端', '流量', '今日流量', 'IPv4流量', '今日IPv4流量', 'IPv6流量', '今日IPv6流量', '上行流量', '今日上行流量', '下行流量', '今日下行流量' ].map(function(h) {
-        return '<span>' + esc(h) + '</span>';
-      }).join('') + '</div>';
-  } else if (card === 'proto') {
-    const list = sortedList('proto', m.protoList);
-    total = list.length;
-    rows = protoModalRows(list.slice(0, MAX_ROWS), m);
-    headHtml = '<div class="nd-rank-head nd-modal-head nd-n3head-grid">' +
-      [ '协议', '流量', '今日流量' ].map(function(h) { return '<span>' + esc(h) + '</span>'; }).join('') + '</div>';
-  } else if (card === 'conn') {
-    const list = sortedList('conn', m.connList);
-    total = list.length;
-    rows = connModalRows(list.slice(0, MAX_ROWS), m);
-    headHtml = '<div class="nd-rank-head nd-modal-head nd-n3head-grid">' +
-      [ '客户端', '总连接数', '今日连接数' ].map(function(h) { return '<span>' + esc(h) + '</span>'; }).join('') + '</div>';
-  } else if (card === 'active') {
-    const list = sortedList('active', m.activeList);
-    total = list.length;
-    rows = activeRows(list.slice(0, MAX_ROWS), m);
-  } else if (card === 'rate') {
-    const list = sortedList('rate', m.rateList);
-    total = list.length;
-    rows = rateRows(list.slice(0, MAX_ROWS), m);
-  }
-
-  if (!headHtml)
-    headHtml = '<div class="nd-rank-head nd-modal-head"><span>' + esc(meta.head[0]) + '</span><span>' + esc(meta.head[1]) + '</span></div>';
-
+  const st = initialModalSort(card);
+  let total = 0;
   const wrap = E('div', { 'class': 'nd-page nd-modal-page' + (card === 'clients' ? ' nd-modal-clients' : '') });
-  const bodyHtml = rows || '<div class="nd-empty">暂无数据</div>';
-  /* 客户端弹窗列较多：表头与行放入同一个滚动容器（表头吸顶、窄屏可横向滚动） */
-  if (card === 'clients')
-    wrap.innerHTML = '<div class="nd-modal-list nd-modal-list-wide">' + headHtml + bodyHtml + '</div>';
-  else
-    wrap.innerHTML = headHtml + '<div class="nd-modal-list">' + bodyHtml + '</div>';
+
+  const sortableHead = function(cls) {
+    return '<div class="nd-rank-head nd-modal-head' + (cls ? ' ' + cls : '') + '">' +
+      def.keys.map(function(k) { return modalSortHead(card, k.key, k.label, st); }).join('') +
+    '</div>';
+  };
+
+  const renderModal = function() {
+    let rows = '', headHtml = '';
+    if (card === 'clients') {
+      const list = sortedModalList(card, m.clientList, st);
+      total = list.length;
+      rows = clientModalRows(list.slice(0, MAX_ROWS), m);
+      headHtml = sortableHead('nd-mhead-grid');
+    } else if (card === 'proto') {
+      const list = sortedModalList(card, m.protoList, st);
+      total = list.length;
+      rows = protoModalRows(list.slice(0, MAX_ROWS), m);
+      headHtml = sortableHead('nd-n3head-grid');
+    } else if (card === 'conn') {
+      const list = sortedModalList(card, m.connList, st);
+      total = list.length;
+      rows = connModalRows(list.slice(0, MAX_ROWS), m);
+      headHtml = sortableHead('nd-n3head-grid');
+    } else if (card === 'active') {
+      const list = sortedModalList(card, m.activeList, st);
+      total = list.length;
+      rows = activeRows(list.slice(0, MAX_ROWS), m);
+      headHtml = sortableHead('');
+    } else if (card === 'rate') {
+      const list = sortedModalList(card, m.rateList, st);
+      total = list.length;
+      rows = rateRows(list.slice(0, MAX_ROWS), m);
+      headHtml = sortableHead('');
+    }
+    const bodyHtml = rows || '<div class="nd-empty">暂无数据</div>';
+    /* 客户端弹窗列较多：表头与行放入同一个滚动容器（表头吸顶、窄屏可横向滚动） */
+    if (card === 'clients')
+      wrap.innerHTML = '<div class="nd-modal-list nd-modal-list-wide">' + headHtml + bodyHtml + '</div>';
+    else
+      wrap.innerHTML = headHtml + '<div class="nd-modal-list">' + bodyHtml + '</div>';
+  };
+
+  wrap.addEventListener('click', function(ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-modal-sort]') : null;
+    if (!btn || !wrap.contains(btn))
+      return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const key = btn.getAttribute('data-modal-sort');
+    if (st.key === key) {
+      st.dir = st.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      const kd = modalSortKeyDef(card, key);
+      st.key = kd.key;
+      st.dir = kd.dir;
+    }
+    hideRowTip();
+    renderModal();
+  });
+
+  renderModal();
 
   ui.showModal(meta.title + '（共 ' + total + ' 项）', [
     wrap,
