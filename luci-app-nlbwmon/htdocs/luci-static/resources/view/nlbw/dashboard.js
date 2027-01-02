@@ -158,6 +158,23 @@ body.dark .nd-page, [data-theme="dark"] .nd-page {
 .nd-dd-dot { width: 4px; height: 4px; border-radius: 50%; background: #b4b9c0; display: block; }
 .nd-dd-text { flex: 1; white-space: nowrap; }
 
+/* 实时刷新按钮 */
+.nd-live-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 13px 0 11px;
+  border: 0; border-radius: 8px; background: var(--nd-pill-bg); color: var(--nd-text);
+  font-family: inherit; font-size: 15px; line-height: 1; cursor: pointer; white-space: nowrap;
+}
+.nd-live-btn:hover { background: var(--nd-pill-bg-hover); }
+.nd-live-btn .nd-live-dot { width: 7px; height: 7px; border-radius: 50%; background: #b4b9c0; flex: none; }
+.nd-live-btn.on { background: rgba(103,178,121,.16); color: var(--nd-green); font-weight: 600; }
+.nd-live-btn.on:hover { background: rgba(103,178,121,.24); }
+.nd-live-btn.on .nd-live-dot { background: var(--nd-green); animation: nd-live-pulse 1.6s ease-out infinite; }
+@keyframes nd-live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(103,178,121,.55); }
+  70% { box-shadow: 0 0 0 6px rgba(103,178,121,0); }
+  100% { box-shadow: 0 0 0 0 rgba(103,178,121,0); }
+}
+
 /* 卡片 */
 .nd-card {
   background: var(--nd-card-bg); border: 1px solid var(--nd-border); border-radius: 10px;
@@ -373,6 +390,10 @@ body.dark #nd-root .nd-title, [data-theme="dark"] #nd-root .nd-title { color: #e
 #nd-root .nd-dots { width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
 #nd-root .nd-linkbtn { background: none !important; border: 0 !important; padding: 0 !important; width: auto !important; height: auto !important; min-height: 0 !important; min-width: 0 !important; box-shadow: none !important; }
 #nd-root .nd-dd-btn { background: var(--nd-pill-bg) !important; border: 0 !important; box-shadow: none !important; height: 34px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 10px 0 12px !important; font-size: 15px !important; line-height: 1 !important; }
+#nd-root .nd-live-btn { background: var(--nd-pill-bg) !important; color: var(--nd-text) !important; border: 0 !important; box-shadow: none !important; height: 34px !important; min-height: 0 !important; width: auto !important; min-width: 0 !important; padding: 0 13px 0 11px !important; font-size: 15px !important; line-height: 1 !important; margin: 0 !important; }
+#nd-root .nd-live-btn:hover { background: var(--nd-pill-bg-hover) !important; }
+#nd-root .nd-live-btn.on { background: rgba(103,178,121,.16) !important; color: var(--nd-green) !important; font-weight: 600 !important; }
+#nd-root .nd-live-btn.on:hover { background: rgba(103,178,121,.24) !important; }
 #nd-root .nd-dd-item { background: none !important; border: 0 !important; box-shadow: none !important; width: 100% !important; height: 42px !important; min-height: 0 !important; margin: 0 !important; padding: 0 16px !important; font-size: 15px !important; }
 #nd-root .nd-dd-item:hover { background: var(--nd-row-hover) !important; }
 #nd-root .nd-dd-item.on { background: var(--nd-item-on) !important; }
@@ -473,6 +494,11 @@ let H = {
   refreshing: false,
   refreshMode: 'manual',
   refreshTimer: null,
+  realtime: false,
+  realtimeTimer: null,
+  liveTick: 0,
+  olderRows: null,
+  olderSig: '',
   sort: {},
   clientMetric: 'total'   /* 客户端排行卡片展示列：total 总流量 / v4 IPv4流量 / v6 IPv6流量 */
 };
@@ -533,6 +559,9 @@ const REFRESH_MODES = [
   { value: '60s', label: '1分钟自动刷新', ms: 60000 },
   { value: '300s', label: '5分钟自动刷新', ms: 300000 }
 ];
+
+/* 实时刷新间隔（毫秒） */
+const LIVE_REFRESH_MS = 2000;
 
 function refreshModeDef(v) {
   for (const m of REFRESH_MODES)
@@ -814,24 +843,71 @@ function loadHosts() {
 }
 
 /* 全部历史汇总数据：当前实时库（download 不带 -t，含最新周期全部实时数据）+ 更早的历史周期库 */
+function mergeOlderRows(base) {
+  const cols = (base && base.columns) || [];
+  const rows = Array.isArray(base && base.data) ? base.data.slice() : [];
+  if (Array.isArray(H.olderRows) && H.olderRows.length)
+    return { columns: cols, data: rows.concat(H.olderRows) };
+  return { columns: cols, data: rows };
+}
+
 function loadAllData(periods, base) {
   const list = (Array.isArray(periods) ? periods.slice() : []).sort();
   const latest = list.length ? list[list.length - 1] : '';
   const older = list.filter(function(p) { return p && p !== latest; });
   if (!older.length) {
     H.allData = base;
+    H.olderRows = [];
+    H.olderSig = '';
+    return Promise.resolve();
+  }
+  /* 更早的历史周期不会再变化：周期列表不变时复用已缓存的历史行，避免实时刷新反复读取 */
+  const sig = older.join(',');
+  if (H.olderSig === sig && Array.isArray(H.olderRows)) {
+    H.allData = mergeOlderRows(base);
     return Promise.resolve();
   }
   return Promise.all(older.map(function(p) {
     return getAction([ 'download', '-t', p, '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]).catch(function() { return null; });
   })).then(function(res) {
     const cols = base.columns || [];
-    let rows = Array.isArray(base.data) ? base.data.slice() : [];
+    const olderRows = [];
     for (const r of res) {
       if (r && Array.isArray(r.columns) && Array.isArray(r.data))
-        rows = rows.concat(r.data);
+        olderRows.push.apply(olderRows, r.data);
     }
-    H.allData = { columns: cols, data: rows };
+    H.olderRows = olderRows;
+    H.olderSig = sig;
+    H.allData = { columns: cols, data: (Array.isArray(base.data) ? base.data.slice() : []).concat(olderRows) };
+  });
+}
+
+/* 实时刷新：只拉取会实时变化的数据（流量明细 / 今日基线 / 状态 / 今日客户端），
+ * 较慢的 last-seen 与 daily-history 降低频率；历史周期数据沿用缓存 */
+function loadLive() {
+  const tick = (H.liveTick = (H.liveTick || 0) + 1);
+  const wantSeen = tick === 1 || tick % 5 === 1;
+  const wantDaily = tick === 1 || tick % 15 === 1;
+  return Promise.all([
+    getAction([ 'today-baseline' ]),
+    getAction([ 'download', '-g', 'family,mac,ip,layer7', '-o', '-rx_bytes,-tx_bytes' ]),
+    getAction([ 'status' ]),
+    getAction([ 'today-clients' ]),
+    wantSeen ? getAction([ 'last-seen' ]) : Promise.resolve(null),
+    wantDaily ? getAction([ 'daily-history' ]) : Promise.resolve(null)
+  ]).then(function(v) {
+    H.baseline = v[0];
+    H.data = (v[1] && Array.isArray(v[1].columns)) ? v[1] : { columns: [], data: [] };
+    computeRatios(H.data);
+    H.running = v[2] ? !!v[2].running : true;
+    if (L.isObject(v[3]) && L.isObject(v[3].clients))
+      H.todayClients = v[3];
+    if (v[4])
+      H.lastSeen = v[4];
+    if (v[5])
+      H.daily = v[5];
+    H.allData = mergeOlderRows(H.data);
+    return wantSeen ? loadHosts() : null;
   });
 }
 
@@ -2329,6 +2405,9 @@ function renderPage() {
         '</span>' +
       '</div>' +
       '<div class="nd-head-right">' +
+        '<button type="button" class="nd-live-btn' + (H.realtime ? ' on' : '') + '" data-act="live-toggle" aria-pressed="' + (H.realtime ? 'true' : 'false') + '" title="' + (H.realtime ? '实时刷新中（每 2 秒自动刷新），点击关闭' : '实时刷新（每 2 秒自动刷新一次）') + '">' +
+          '<i class="nd-live-dot"></i>实时' +
+        '</button>' +
         '<div class="nd-dd nd-rdd" id="nd-rdd">' +
           '<button type="button" class="nd-dd-btn" data-act="rdd-toggle" aria-haspopup="listbox" aria-expanded="false" title="刷新方式">' +
             '<span>' + esc(refreshModeDef(H.refreshMode).label) + '</span>' + ICON_CHEVRON +
@@ -2472,8 +2551,17 @@ function clearRefreshTimer() {
   }
 }
 
+function clearRealtimeTimer() {
+  if (H.realtimeTimer) {
+    clearInterval(H.realtimeTimer);
+    H.realtimeTimer = null;
+  }
+}
+
 function scheduleRefreshTimer() {
   clearRefreshTimer();
+  if (H.realtime)
+    return;
   const def = refreshModeDef(H.refreshMode);
   if (!def.ms)
     return;
@@ -2483,15 +2571,91 @@ function scheduleRefreshTimer() {
       clearRefreshTimer();
       return;
     }
-    if (document.hidden || H.refreshing)
+    if (document.hidden || H.refreshing || H.realtime)
       return;
     reloadData();
   }, def.ms);
 }
 
+function scheduleRealtimeTimer() {
+  clearRealtimeTimer();
+  if (!H.realtime)
+    return;
+  H.realtimeTimer = setInterval(function() {
+    if (!document.getElementById('nd-root')) {
+      clearRealtimeTimer();
+      H.realtime = false;
+      return;
+    }
+    if (document.hidden || H.refreshing)
+      return;
+    reloadLive();
+  }, LIVE_REFRESH_MS);
+}
+
+/* 记录/恢复排行列表滚动位置，避免实时刷新每 2 秒把列表滚回顶部 */
+function captureListScroll() {
+  const out = {};
+  if (!rootEl)
+    return out;
+  for (const el of rootEl.querySelectorAll('.nd-list[data-list]'))
+    out[el.getAttribute('data-list')] = el.scrollTop;
+  return out;
+}
+
+function restoreListScroll(map) {
+  if (!rootEl || !map)
+    return;
+  for (const el of rootEl.querySelectorAll('.nd-list[data-list]')) {
+    const k = el.getAttribute('data-list');
+    if (k in map && map[k])
+      el.scrollTop = map[k];
+  }
+}
+
+function reloadLive() {
+  if (H.refreshing || !rootEl)
+    return Promise.resolve();
+  H.refreshing = true;
+  const scrolls = captureListScroll();
+  return loadLive().then(function() {
+    H.refreshing = false;
+    /* 关闭实时后丢弃在途的刷新结果，避免停止后页面又跳一次 */
+    if (!H.realtime)
+      return;
+    renderPage();
+    restoreListScroll(scrolls);
+  }).catch(function() {
+    H.refreshing = false;
+  });
+}
+
+function toggleRealtime() {
+  closePopups();
+  H.realtime = !H.realtime;
+  if (H.realtime) {
+    /* 实时模式只对当前周期有意义：若选中了历史周期则切回今日 */
+    if (H.period !== 'today' && !isRangePeriod(H.period))
+      H.period = 'today';
+    H.liveTick = 0;
+    scheduleRealtimeTimer();
+    reloadLive();
+  } else {
+    clearRealtimeTimer();
+    scheduleRefreshTimer();
+  }
+  const scrolls = captureListScroll();
+  renderPage();
+  restoreListScroll(scrolls);
+}
+
 function selectRefreshMode(v) {
   const def = refreshModeDef(v);
   closePopups();
+  if (H.realtime) {
+    H.realtime = false;
+    clearRealtimeTimer();
+  }
   H.refreshMode = def.value;
   scheduleRefreshTimer();
   renderPage();
@@ -2502,6 +2666,10 @@ function selectPeriod(p) {
   closePopups();
   if (!p || p === H.period)
     return;
+  if (H.realtime && p !== 'today' && !isRangePeriod(p)) {
+    H.realtime = false;
+    clearRealtimeTimer();
+  }
   H.period = p;
   /* 多日区间使用 daily-history 聚合，无需重新请求下载明细；顺便刷新 daily-history（今日按小时快照） */
   if (isRangePeriod(p)) {
@@ -2637,6 +2805,10 @@ function onRootClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     selectRefreshMode(t.getAttribute('data-mode'));
+  } else if (act === 'live-toggle') {
+    ev.preventDefault();
+    ev.stopPropagation();
+    toggleRealtime();
   } else if (act === 'toggle') {
     ev.preventDefault();
     toggleService();
