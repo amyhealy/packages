@@ -17,6 +17,8 @@
 | `luci-app-vnstat2/` | [immortalwrt/luci](https://github.com/immortalwrt/luci) `applications/luci-app-vnstat2`（`d350e7c` 基线） | 菜单从 `admin/status/vnstat2` 迁到 `admin/services/vnstat2`（`order=12`，与侧边栏顺序一致）；仅修正独立包目录的 `luci.mk` include 路径 |
 | `ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（ddns-go 6.17.8） | 原样保留（DDNS-GO 后端、`/etc/init.d/ddns-go` 与默认配置） |
 | `luci-app-ddns-go/` | [sirpdboy/luci-app-ddns-go](https://github.com/sirpdboy/luci-app-ddns-go) `main`（luci-app-ddns-go 1.6.8） | 同步 `OpenWRT-CI-IPQ60XX/patches/ddns-go/luci-app-ddns-go.json` 的菜单定制：去掉「DDNS-GO Control panel」标签页，`Base Setting` 改名「基础设置」，`admin/services/ddns-go` 设为 `order=70` |
+| `maofan-data/` | [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) `packages/maofan-data`（v1.3.6） | MaoFan 概览页后端（ucode）。`snapshot.uc`：nlbwmon 真实在线/离线（nlbwmon-lastseen）、PPE/NSS 卸载引擎状态、Wi-Fi 逐射频温度、离线列表按 IP 去重、只读 DHCP 租约、今日流量 IPv4/IPv6 拆分（基线 `base4/base6` 逐 MAC 相减）；`collector.uc`：1 秒采样，速率历史持久化到 `/etc/maofan/history.json`（60 秒节流，断电恢复）；实时速率支持 `maofan.main.rate_device` 显式指定（NSS/PPE 硬件卸载下 PPPoE 网络设备漏计，Athena 应设为 `wan`） |
+| `luci-app-maofan/` | [huladabang/luci-theme-maofan](https://github.com/huladabang/luci-theme-maofan) `packages/luci-app-maofan`（v1.3.6） | MaoFan 概览页前端。实时流量 5 分钟/15 分钟视图 3 秒刷新，速率单位 KB/s-GB/s（字节口径）；流量视图 5 分钟/15 分钟/24 小时/7 天/30 天/180 天；今日总流量卡底部 2×2 四项按列排列（IPv4 流量/IPv6 流量 ‖ 上行流量/下行流量）；温度区单行动态列数（无 NSS/PPE）；物理接口内嵌路由器状态卡特性行下方；只读 DHCP 租约卡片；客户端表格自适应与按 IP 排序 |
 
 ## 使用方式
 
