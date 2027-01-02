@@ -1111,6 +1111,50 @@ if (type(usage?.columns) == 'array') {
 	}
 }
 
+// Deduplicate online clients that represent the same device under multiple MACs
+// (e.g. a static DHCP host entry binding several MACs — real + randomized — to
+// one IP, both observed online by nlbwmon-lastseen). Keep the richest record:
+// active DHCP lease > real traffic > known access type > IPv6 > conntrack.
+function online_score(c) {
+	let lease = (c.dhcp_expires != null) ? 1 : 0;
+	let traf = ((totals[c.mac]?.rx ?? 0) + (totals[c.mac]?.tx ?? 0)) > 0 ? 1 : 0;
+	let acc = (c.access && c.access != '有线／待识别') ? 1 : 0;
+	let v6 = c.ipv6 ? 1 : 0;
+	let conns = (c.conns ?? 0) > 0 ? 1 : 0;
+	return [lease, traf, acc, v6, conns];
+}
+function online_better(sc, prev) {
+	for (let i = 0; i < length(sc); i++) {
+		if (sc[i] != prev[i])
+			return sc[i] > prev[i];
+	}
+	return false;
+}
+let on_best = {};
+let on_order = [];
+for (let c in client_list) {
+	let key = c.ip ? ('ip:' + c.ip) : ('mac:' + c.mac);
+	let sc = online_score(c);
+	let prev = on_best[key];
+	if (!prev) {
+		push(on_order, key);
+		on_best[key] = { c: c, sc: sc };
+	} else if (online_better(sc, prev.sc)) {
+		on_best[key] = { c: c, sc: sc };
+	}
+}
+let online_dedup = [];
+let online_dup_macs = {};
+for (let k in on_order) {
+	let best = on_best[k].c;
+	push(online_dedup, best);
+	// remember merged-away MACs so they never resurface as offline entries
+	for (let c in client_list)
+		if (c !== best && (c.ip ? ('ip:' + c.ip) : ('mac:' + c.mac)) == k)
+			online_dup_macs[c.mac] = true;
+}
+client_list = online_dedup;
+
 function read_str(path) {
 	let v = fs.readfile(path);
 	return v == null ? null : trim(v);
@@ -2145,7 +2189,7 @@ if (ls_available) {
 
 let offline_list = [];
 for (let mac in keys(offline_candidates)) {
-	if (!match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) || online_macs[mac] || self_macs[mac])
+	if (!match(mac, /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/) || online_macs[mac] || online_dup_macs[mac] || self_macs[mac])
 		continue;
 	let known = known_map[mac] ?? {};
 	let cust = custom_devices[mac];
